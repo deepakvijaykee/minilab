@@ -31,4 +31,4 @@ Training: 100%|██████████| 25/25 [...]
 gsm8k subset (20) accuracy: 1.0/20 = 5.0%
 ```
 
-Accuracy swings widely across seeds at 25 steps and `NUM_GENERATIONS=2`; treat this default run as a wiring check before scaling both group size and steps together.
+Accuracy swings widely across seeds at 25 steps and `NUM_GENERATIONS=2`. Treat this default run as a sanity check before scaling both group size and steps together.

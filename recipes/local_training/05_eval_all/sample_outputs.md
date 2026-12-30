@@ -19,4 +19,4 @@ Self-BLEU-4: 0.214
 Skipping grpo: missing checkpoints/local_training/grpo/step_100
 ```
 
-Exact figures shift with training budgets, dataset slice, and seed; compare blocks across stages to check perplexity drift, diversity narrowing, and sample coherence.
+Exact figures shift with training budgets, dataset slice, and seed. Compare blocks across stages to check perplexity drift, diversity narrowing, and sample coherence.
