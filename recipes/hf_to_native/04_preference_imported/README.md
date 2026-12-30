@@ -1,36 +1,19 @@
 # 04 Preference imported model
 
-This recipe runs native Minilab preference optimization on the SFT
-checkpoint from recipe 03. The default algorithm is SimPO, which is
-reference-free, and that choice is driven by memory rather than
-preference for the algorithm. The imported base model is large enough
-that holding a frozen reference copy alongside the trainable policy
-is the difference between fitting on an 8GB GPU and not, and SimPO
-removes the second forward through a reference at the cost of using a
-length-normalized margin in place of the reference KL.
+Runs native Minilab preference optimization (`scripts/preference.py`) on the SFT checkpoint from recipe `03`.
 
 ```bash
 bash recipes/hf_to_native/04_preference_imported/run.sh
 ```
 
-The defaults are `MODEL=smollm2-135m`, `--algorithm simpo`,
-`--dataset hh`, `SFT_CHECKPOINT=.../smollm2-135m-sft/step_100`,
-`--max-steps 50`, `--batch-size 1`, `--lr 1e-5`, `--beta 0.1`, and
-`--max-examples 200`. Output lands in
-`checkpoints/imported/smollm2-135m-simpo`.
+By default, this runs SimPO on 200 HH-RLHF pairs starting from `checkpoints/imported/${MODEL}-sft/step_100` (`MODEL=smollm2-135m`), training for 50 steps at `BATCH_SIZE=1`, `SEQ_LEN=512`, `LR=1e-5`, `WARMUP_STEPS=5`, and `BETA=0.1`. Checkpoints save to `checkpoints/imported/${MODEL}-${ALGORITHM}/step_<MAX_STEPS>` (see `config.yaml` for defaults).
 
-Switch to DPO when the frozen-reference comparison is what is
-actually wanted and the memory is available to hold a second copy of
-the model:
+This recipe defaults to `simpo` instead of `dpo` to keep VRAM comfortable on an 8 GB GPU. SimPO scores length-averaged log-probabilities with a target margin and avoids loading a frozen copy of the 135M+ reference weights.
+
+If you have enough memory and want a reference-anchored objective, switch to `dpo`, `ipo`, or `kto`:
 
 ```bash
 ALGORITHM=dpo bash recipes/hf_to_native/04_preference_imported/run.sh
 ```
 
-The reference checkpoint path is resolved by
-`resolve_reference_path` in `minilab.alignment`. For the imported
-pipeline it defaults to the same SFT checkpoint that was used as the
-trainable starting point, which is the standard choice in the DPO
-literature: the reference is the policy immediately before
-preference tuning, so the KL is measuring movement away from that
-exact distribution.
+For reference-based methods, `resolve_reference_path` uses `SFT_CHECKPOINT` as the frozen reference model. If you run `ALGORITHM=kto`, also set an even `BATCH_SIZE >= 2` (for example `BATCH_SIZE=2`). `ALGORITHM=repo` does not take `--beta` and `run.sh` omits it automatically. If you change `ALGORITHM` or `MAX_STEPS` here, pass the saved step directory as `POLICY_CHECKPOINT` into recipe `05`.

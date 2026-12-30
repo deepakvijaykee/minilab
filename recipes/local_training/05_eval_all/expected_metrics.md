@@ -1,45 +1,11 @@
 # Expected signals
 
-For each checkpoint, `evaluate.py` prints a small fixed block:
+For each checkpoint found on disk, `scripts/evaluate.py` prints model metadata and validation perplexity over up to 2,000 examples of `DATASET` (for `DATASET=text8`, it requires a character or byte tokenizer and also reports `bits/char`). It then generates `NUM_SAMPLES` continuations from five fixed prompts, prints `Distinct-1`, `Distinct-2`, `Distinct-3`, and `Self-BLEU-4`, and shows the first five samples.
 
-- `Loaded <path> (<model_name>) on <device> (<N> params)`
-- `<dataset> validation perplexity: <ppl>` (plus
-  `text8 validation bits/char` on text8)
-- `Distinct-1`, `Distinct-2`, `Distinct-3`, and `Self-BLEU-4` over ten
-  sampled generations
-- Five truncated samples under `--- Samples ---`
+`tinystories` validation perplexity usually rises after SFT and again after preference tuning. That is normal domain shift: Alpaca, HH-RLHF, and GSM8K pull the distribution away from TinyStories prose.
 
-What to read is not any single block in isolation but the trajectory
-across `base -> sft -> preference -> grpo`. Three patterns recur along
-that trajectory, and each one looks like a regression until you read it
-correctly.
+`Distinct-N` typically decreases and `Self-BLEU-4` increases after SFT and preference tuning as the output distribution narrows. After the short default GRPO run (`100` steps), both metrics generally stay close to the SFT checkpoint. With only `NUM_SAMPLES=10`, differences of a few hundredths are sampling noise; raise `NUM_SAMPLES=50` for tighter comparisons.
 
-Perplexity on TinyStories almost always rises after SFT, even though
-SFT is nominally training the model. The evaluation distribution stays
-TinyStories while SFT is dragging the policy toward Alpaca, which
-means the run is trading eval-domain perplexity for response-domain
-capability. The same shift, in the same direction and for the same
-reason, happens again after preference tuning.
+If `Distinct-N` drops near `0`, `Self-BLEU-4` climbs toward `1`, and the five samples repeat the same boilerplate string, the policy has collapsed. Under DPO, that usually points to `beta` being too small (weak KL constraint to the SFT reference), a learning rate that is too high, or overtraining on a small preference slice.
 
-Distinct-N drops roughly monotonically along
-`base -> sft -> preference -> grpo`, and Self-BLEU-4 rises in a
-symmetric way. Each alignment step narrows the output distribution
-because each step pushes mass onto a more specific mode of the data.
-Preference tuning is usually the most aggressive narrower at this
-scale because it explicitly suppresses the rejected mode rather than
-merely upweighting a target one.
-
-If Distinct-N falls to zero, meaning the model is emitting a single
-repeated string, the run has hit mode collapse. The usual culprit is
-preference tuning with beta too large, which makes the implicit trust
-region around SFT loose enough that the policy can park on a single
-high-margin response. RLVR rarely collapses in the same way at this
-scale because the verifier reward is hard to game with one fixed
-string: only strings that hit the exact numeric answer score, and the
-model cannot retrieve those reliably without learning the underlying
-task.
-
-`Skipping <label>: missing <path>` lines are the audit trail of which
-stages have run so far. They are not errors. They are how the recipe
-evaluates a partial pipeline cleanly, leaving the stages that have not
-run for later.
+Lines like `Skipping grpo: missing checkpoints/local_training/grpo/step_100` simply indicate stages that have not been run yet or were saved under custom paths.

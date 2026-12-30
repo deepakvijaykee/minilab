@@ -2,15 +2,15 @@
 
 ```text
 == base: checkpoints/local_training/lm/step_1000 ==
-Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,512,832 params)
-tinystories validation perplexity: 38.4
-Distinct-1: 0.412
-Distinct-2: 0.731
-Distinct-3: 0.853
-Self-BLEU-4: 0.214
+Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,343,360 params)
+tinystories validation perplexity: ...
+Distinct-1: ...
+Distinct-2: ...
+Distinct-3: ...
+Self-BLEU-4: ...
 
 --- Samples ---
-  Once upon a time there was a little girl ...
+  Once upon a time ...
   ...
 
 == sft: checkpoints/local_training/sft/step_500 ==
@@ -19,7 +19,4 @@ Self-BLEU-4: 0.214
 Skipping grpo: missing checkpoints/local_training/grpo/step_100
 ```
 
-The exact numbers depend on the dataset slice and the random seed, but
-the per-label block shape is stable across runs. Comparing two runs
-across the same labels rather than reading any single block in
-isolation is the way to read this output well.
+Values depend on upstream training lengths and random seed; read the blocks side by side to spot perplexity jumps, diversity drops, or repetitive collapsed samples.

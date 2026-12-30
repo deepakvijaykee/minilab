@@ -1,39 +1,15 @@
 # Expected signals
 
-Policy loss oscillates rather than descending smoothly, because GRPO's
-advantage is group-relative: it is the within-group z-score of the
-verifier rewards. With `num_generations=2`, the advantage collapses to
-zero whenever both completions in the group get the same verifier
-score, which at this scale happens on most prompts. The non-trivial
-loss steps are the prompts where the two rollouts genuinely disagreed,
-and those are the only steps where the policy is actually learning
-anything from the verifier signal.
+This recipe writes three sets of outputs under `checkpoints/local_training/<algorithm>/`:
 
-`Frozen reference:` prints at startup for every algorithm except DAPO.
-DAPO removes the KL penalty entirely, and with it the reference model,
-and relies on asymmetric `clip_ratio_low` and `clip_ratio_high` to
-keep policy updates near the rollout distribution. RLOO sits between
-the two: it drops the clip entirely and uses an unclipped REINFORCE
-estimator with a leave-one-out baseline that is exact rather than
-clipped.
+- `step_<MAX_STEPS>/`: final checkpoint (`model.pt`, `config.json`, `model_type.txt`, `trainer_state.pt`, `run_meta.json`, `run_metrics.json`, plus `ref_path.txt` for reference-using algorithms and `value_head.pt` for `ppo`).
+- `run_metrics.json`: wall time, throughput, and CUDA peak memory.
+- `online_rl_metrics.jsonl`: per-step RL telemetry (`reward_mean`, `reward_std_mean`, `reward_component_format_mean`, `reward_component_answer_mean`, and rollout latency; group algorithms also log `mixed_group_rate`, `all_zero_group_rate`, and policy stats such as `clip_fraction` and `kl_mean`).
 
-The eval block at the end of the run prints up to five
-`Q/A/(predicted, expected, OK|WRONG)` lines and then a summary line of
-the form `GSM8K test subset (50 of full split) accuracy: <correct>/<total>
-= <pct>%`. Setting `EVAL_EXAMPLES=0` drops the subset annotation and
-evaluates on the full split, which is slower but more representative.
+At startup, reference-using algorithms (`ppo`, `grpo`, `drgrpo`, `gspo`, `rloo`) print both `Trainable:` and `Frozen reference:`, while reference-free methods such as `dapo` omit `Frozen reference:`. Unlike supervised loss, RL policy loss fluctuates around zero and does not decline smoothly, so check `reward_mean`, `mixed_group_rate`, and `kl_mean` in `online_rl_metrics.jsonl` to see whether learning is happening.
 
-Single-digit accuracy after a hundred steps with two generations per
-prompt is what the rollout budget predicts. The group-relative signal
-only exists on prompts where the two generations disagree, and the
-right way to multiply that signal is to lift `NUM_GENERATIONS` to four
-or eight rather than to take more steps at group size two. Each step
-becomes more expensive, but each step also carries far more gradient
-information per unit of compute.
+After training, `scripts/grpo.py` runs greedy decoding (`temperature=0`) on `EVAL_EXAMPLES` held-out GSM8K test problems, prints up to five examples with `(predicted=..., expected=..., OK|WRONG)`, and ends with `gsm8k subset (50) accuracy: <correct>/<total> = <pct>%`. Set `EVAL_EXAMPLES=0` to evaluate the full GSM8K test split (`gsm8k accuracy: ...`).
 
-A clean zero across seeds means the SFT base is never producing an
-answer the verifier can parse. GRPO is non-bootstrapping in that
-situation: the reward is zero on every rollout, the advantage is
-zero, the gradient is zero, and the policy drifts only under
-whatever KL the schedule imposes. The fix lives upstream, in recipe
-02. Train SFT longer before tuning anything inside this recipe.
+At 7.3M parameters, 100 steps, and `NUM_GENERATIONS=2`, expect low single-digit accuracy (or `0.0%` on weak seeds). That default budget verifies the rollout, verifier, and update loop; measurable accuracy gains need a stronger base model and larger rollout groups (`NUM_GENERATIONS=4` or `8`).
+
+Because `minilab/tasks/gsm8k.py` strictly requires the `#### <number>` delimiter and never falls back to matching the last number in free-form text, a policy that never emits `#### <number>` gets reward 0 on every rollout. In that case `online_rl_metrics.jsonl` shows `all_zero_group_rate` at `1.0` and `mixed_group_rate` at `0.0`, leaving only the KL term active. Inspect the printed completions and train SFT longer (or switch to an imported pretrained checkpoint under `recipes/hf_to_native/`) so the starting policy produces parseable answers often enough to bootstrap RL.

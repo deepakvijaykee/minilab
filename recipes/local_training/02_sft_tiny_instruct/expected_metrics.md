@@ -1,31 +1,9 @@
 # Expected signals
 
-SFT loss drops quickly and then plateaus low. The base already speaks
-the language, so what the trainer is actually doing is reweighting the
-head's output distribution toward the response template. Most of the
-useful gradient signal arrives in the first 100 to 200 steps, after
-which the optimizer is mainly polishing rare-token probabilities and
-the loss curve flattens.
+The checkpoint saves to `checkpoints/local_training/sft/step_<MAX_STEPS>`, with `run_metrics.json` written both there and at `checkpoints/local_training/sft/run_metrics.json`.
 
-The default Alpaca prompts (`Give three tips for staying healthy.`,
-`What is the capital of France?`, `Explain gravity.`) ask for broad
-factual knowledge, the kind a seven million parameter model has nowhere
-near the capacity to memorize. The natural outcome is on-topic but
-factually wrong answers. That is the response
-template winning over the content head, and at this scale it is the
-correct ordering of effects: format converges first because format
-lives in a low-dimensional subspace of the head, while content would
-require representations the base does not have.
+SFT loss normally drops quickly during the first 100 to 200 steps as the model adapts to Alpaca's response formatting, then levels off. (Periodic validation is disabled in `scripts/sft.py`.)
 
-The `run_metrics.json` file is written under
-`checkpoints/local_training/sft/`, alongside the model artifacts. That
-file is the place to look for actual measured memory and timing.
+At the end of the run, `scripts/sft.py` generates answers for three fixed prompts (`Give three tips for staying healthy.`, `What is the capital of France?`, and `Explain gravity.`). On a 7.3M TinyStories base, expect answer-shaped replies that are still factually wrong: the base model never learned world facts during pretraining, so response formatting converges well before factual accuracy.
 
-The clearest failure to watch for is the base text bleeding through. If
-the answers come out as raw TinyStories text, with children, dogs, and
-"once upon a time" appearing in response to Alpaca prompts, then either
-the prompt loss
-mask is not active or the loaded checkpoint is being trained from
-scratch rather than fine-tuned. The two things to verify are that
-`--checkpoint` resolved to the pretrained step and that the trainer
-in use is `SFTTrainer` rather than the bare language-model trainer.
+If the outputs still read like TinyStories narration ("Once upon a time there was a little dog...") instead of attempted answers, check that `BASE_CHECKPOINT` points to a trained checkpoint from recipe `01` and that `MAX_STEPS` or `LR` were not reduced too far.

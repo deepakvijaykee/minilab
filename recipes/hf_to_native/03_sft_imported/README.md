@@ -1,31 +1,17 @@
 # 03 SFT imported model
 
-This recipe runs native Minilab SFT on a checkpoint imported with
-recipe 02. It uses the same `scripts/sft.py` as the local-training
-track, with only the input checkpoint and the learning rate
-differing. Running SFT through the native code path rather than
-through the Hugging Face trainer is what lets the imported baseline
-be compared directly with a from-scratch checkpoint under matched
-alignment code, which is the motivation for the import path in the
-first place.
+Runs native Minilab supervised fine-tuning (`scripts/sft.py`) on a checkpoint imported by recipe `02`, using the same Alpaca trainer as `recipes/local_training/02_sft_tiny_instruct/`.
 
 ```bash
 bash recipes/hf_to_native/03_sft_imported/run.sh
 ```
 
-The defaults are `MODEL=smollm2-135m`,
-`CHECKPOINT=checkpoints/imported/smollm2-135m`, `--max-steps 100`,
-`--batch-size 1`, `--lr 2e-5`, and `--max-examples 500`. Output lands
-in `checkpoints/imported/smollm2-135m-sft`.
+By default, this loads `IMPORT_DIR=checkpoints/imported/${MODEL}` (default `MODEL=smollm2-135m`, providing both `CHECKPOINT` and `TOKENIZER`) and trains for 100 steps on 500 Alpaca examples at `BATCH_SIZE=1`, `SEQ_LEN=512`, `LR=2e-5`, and `WARMUP_STEPS=10`. Output saves to `checkpoints/imported/${MODEL}-sft/step_<MAX_STEPS>` (see `config.yaml` for defaults).
 
-The learning rate, 2e-5, is much lower than the 1e-4 used by the
-from-scratch SFT recipe. The reason is that the imported model
-already has competent representations, and a rate set for a model
-starting from a partially-trained TinyStories base would damage those
-representations rather than refine them. SFT on a pretrained baseline
-is structurally a fine-tuning problem, and the conservative learning
-rate reflects that.
+The learning rate (`2e-5`) is lower than the `1e-4` used in the from-scratch SFT recipe because the imported weights are already pretrained and larger steps quickly degrade them. To run on SmolLM2-360M or train longer:
 
 ```bash
 MODEL=smollm2-360m MAX_STEPS=200 bash recipes/hf_to_native/03_sft_imported/run.sh
 ```
+
+If you change `MAX_STEPS`, pass the resulting `step_<MAX_STEPS>` path as `SFT_CHECKPOINT` in recipe `04`.

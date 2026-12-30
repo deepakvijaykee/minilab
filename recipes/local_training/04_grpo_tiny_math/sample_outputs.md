@@ -2,24 +2,39 @@
 
 ```text
 Estimated VRAM (rough planning estimate)
-  ...
-Trainable: checkpoints/local_training/sft/step_500 (gpt, 7,512,832 params)
-Frozen reference: checkpoints/local_training/sft/step_500
+- model: gpt-10m (gpt, 7,343,360 params)
+...
+Fits 8.0 GB budget: yes
+Note: estimator output is approximate; use actual peak memory after a run for published tables.
+
+Trainable: checkpoints/local_training/sft/step_500 (gpt, 7,343,360 params)
+Frozen reference: /path/to/minilab/checkpoints/local_training/sft/step_500
 GSM8K: train=500 test=50
-  step 50 loss=...
-  ...
+
+RL budget summary
+  model parameters: 7,343,360
+  trainable parameters: 7,343,360
+  reference parameters: 7,343,360
+  sequence length: 512
+  max new tokens: 64
+  batch size: 1
+  rollout multiplier: 2
+  optimizer: adamw
+  rough estimated VRAM: ... GB / 8.0 GB
+  actual peak memory will be written to run_metrics.json
+
   saved checkpoints/local_training/grpo/step_100
-  wrote checkpoints/local_training/grpo/step_100/run_metrics.json
+Training: 100%|██████████| 100/100 [..., loss=..., lr=...]
 
---- After GRPO (held-out GSM8K test) ---
-  Q: Natalia sold clips to 48 of her friends in April ...
-  A: ...  (predicted=48, expected=72, WRONG)
+  run metrics: duration=...s
+  peak CUDA memory: allocated=... GB reserved=... GB
+  wrote checkpoints/local_training/grpo/run_metrics.json
 
-GSM8K test subset (50 of full split) accuracy: 3/50 = 6.0%
+--- After GRPO (held-out gsm8k test) ---
+  Q: Question: Natalia sold clips to 48 of her friends in April...
+  A: ...  (predicted=None, expected=72, WRONG)
+
+gsm8k subset (50) accuracy: 2.0/50 = 4.0%
 ```
 
-DAPO does not print the `Frozen reference` line because it has no
-reference model to load. Setting `EVAL_EXAMPLES=0` changes the summary
-line to `GSM8K test accuracy: <correct>/<total> = <pct>%` and runs the
-full GSM8K test split rather than a fixed subset, which produces a
-tighter estimate at the cost of a longer eval pass.
+Reference-free algorithms such as `dapo` omit the `Frozen reference:` line (which otherwise prints the resolved absolute path) and report `reference parameters: 0` in the budget summary. Setting `EVAL_EXAMPLES=0` evaluates the entire GSM8K test split and prints `gsm8k accuracy: <correct>/<total> = <pct>%`.

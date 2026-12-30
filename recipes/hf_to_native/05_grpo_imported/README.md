@@ -1,33 +1,17 @@
 # 05 GRPO imported model
 
-This recipe runs native Minilab RLVR with the GSM8K verifier reward
-on an imported and aligned checkpoint. By default it starts from the
-SimPO output of recipe 04. The preference step can be skipped by
-pointing `POLICY_CHECKPOINT` at the SFT checkpoint from recipe 03
-instead, which is occasionally useful when comparing the effect of
-preference tuning on downstream RLVR signal.
+Runs native Minilab RLVR (`scripts/grpo.py`) with the GSM8K verifier reward on an imported checkpoint.
 
 ```bash
 bash recipes/hf_to_native/05_grpo_imported/run.sh
 ```
 
-The defaults are an `smollm2-135m` SimPO policy, GRPO for 25 outer
-steps at `batch_size=1` with two generations per prompt, 64 maximum
-new tokens, 100 training examples, and 20 evaluation examples. Output
-lands in `checkpoints/imported/smollm2-135m-grpo`.
+By default, `POLICY_CHECKPOINT` starts from recipe `04`'s SimPO checkpoint (`checkpoints/imported/smollm2-135m-simpo/step_50`). To skip preference tuning and run GRPO directly on the SFT checkpoint from recipe `03`:
 
-These defaults stay small because RLVR on a 135M model is much heavier
-per outer step than on the local `gpt-10m`. Activation
-memory in the rollout phase scales with the policy size and with the
-number of generations, so the per-step cost grows by roughly the same
-factor as the parameter count compared with recipe 04. Expect
-noticeably longer wall time per step than the local-training analogue.
+```bash
+POLICY_CHECKPOINT=checkpoints/imported/smollm2-135m-sft/step_100 bash recipes/hf_to_native/05_grpo_imported/run.sh
+```
 
-Lifting `MAX_STEPS` alone or `NUM_GENERATIONS` alone produces noise
-rather than signal. The two interact: more steps without more
-generations per prompt simply takes more steps at the same near-zero
-group-relative advantage density, while more generations without more
-steps multiplies the per-step cost without giving the optimizer
-enough updates to use the richer gradient. Both knobs should move
-together when looking for an actual RLVR effect on an imported
-baseline.
+By default, this runs GRPO on `smollm2-135m` for 25 steps over 100 training problems (`BATCH_SIZE=1`, `NUM_GENERATIONS=2`, `MAX_NEW_TOKENS=64`, `SEQ_LEN=512`, `LR=5e-6`, `EVAL_EXAMPLES=20`), loading `TOKENIZER=checkpoints/imported/${MODEL}/tokenizer.json` and saving to `checkpoints/imported/${MODEL}-${ALGORITHM}` (see `config.yaml` for defaults). Override `ALGORITHM=` to test other online RL variants such as `rloo`, `gspo`, `dapo`, or `ppo` (`run.sh` omits `--num-generations` for `ppo`).
+
+Under default GRPO, each outer step samples `BATCH_SIZE * NUM_GENERATIONS` completions and runs 4 inner update epochs while holding both the trainable policy and a frozen 135M reference model in memory, so per-step wall time is much higher than on `gpt-10m`. When scaling beyond the smoke-test defaults for real GSM8K gains, increase `NUM_GENERATIONS` (to 4 or 8) and `MAX_STEPS` together: with only 2 generations per prompt, most groups tie on reward and produce zero advantage, while larger groups over only 25 steps take too few updates.

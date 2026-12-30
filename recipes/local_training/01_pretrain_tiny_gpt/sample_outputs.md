@@ -2,21 +2,26 @@
 
 ```text
 Estimated VRAM (rough planning estimate)
-  ...
-Data: tinystories train=10000 eval=2000
-GPT: 7,512,832 params
-  step 100 loss=...
-  ...
-  saved checkpoints/local_training/lm/step_1000
-  wrote checkpoints/local_training/lm/step_1000/run_metrics.json
+- model: gpt-10m (gpt, 7,343,360 params)
+...
+Fits 8.0 GB budget: yes
+Note: estimator output is approximate; use actual peak memory after a run for published tables.
 
-Eval perplexity: 38.4
-  once upon a time there was a little girl ...
+Data: tinystories train=... eval=...
+GPT: 7,343,360 params
+  step 500 eval loss: ...
+  step 1000 eval loss: ...
+  saved checkpoints/local_training/lm/step_1000
+Training: 100%|██████████| 1000/1000 [..., loss=..., lr=...]
+
+  run metrics: duration=...s
+  peak CUDA memory: allocated=... GB reserved=... GB
+  wrote checkpoints/local_training/lm/run_metrics.json
+
+Eval perplexity: ...
+  once upon a time ...
   the little dog ...
   she was very happy ...
 ```
 
-The reported parameter count is for the default 4096-token BPE
-tokenizer. With a larger vocabulary the embedding and output projection
-grow proportionally and the count moves with them, which is why a
-16k-vocabulary `gpt-10m` lands closer to thirteen million.
+`train` and `eval` counts are packed `seq_len` token chunks rather than raw story counts. `peak CUDA memory` prints only on GPU runs, and `7,343,360 params` changes if you override `PRESET` or `VOCAB_SIZE`.

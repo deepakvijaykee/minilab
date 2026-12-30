@@ -1,28 +1,15 @@
 # 02 SFT tiny instruct
 
-This recipe runs supervised fine-tuning on Alpaca, starting from the
-pretrained checkpoint produced by recipe 01. The point of SFT at this
-scale is not to teach the model new facts, which it has nowhere near
-the capacity to absorb, but to shift the head's output distribution
-toward an instruction-following template so that the downstream
-preference and RLVR stages have a sensible starting policy.
+Runs supervised fine-tuning on Alpaca starting from the pretrained checkpoint from recipe `01`.
 
 ```bash
 bash recipes/local_training/02_sft_tiny_instruct/run.sh
 ```
 
-By default the recipe loads `checkpoints/local_training/lm/step_1000`
-and trains for 500 steps with `batch_size=4`, `lr=1e-4`, over 2000
-Alpaca rows. The output checkpoint lands under
-`checkpoints/local_training/sft`.
+`SFTDataset` masks prompt tokens with `-100` so cross-entropy applies only to response tokens while updating all model weights. On a 7.3M TinyStories base, this teaches the model to answer prompts in short instruction-following style instead of continuing like a bedtime story, giving recipes `03` and `04` a usable starting policy.
 
-The SFT trainer masks loss on prompt tokens and supervises only the
-response tokens, so the base language model's text habits carry over
-unchanged while the answer template is the only thing being relearned.
-With a thousand-step base, 500 steps of SFT, and 2000 Alpaca rows, the
-model begins producing answer-shaped continuations rather than the
-TinyStories drift that the base alone would emit. Genuine instruction
-quality is a separate axis and needs a stronger base. What shifts at
-this scale is shape rather than content. That asymmetry, format moving
-first and content moving later, is one of the more useful things this
-stage reveals about the alignment stack.
+By default, this loads `checkpoints/local_training/lm/step_1000` and trains for 500 steps on 2,000 Alpaca examples (`BATCH_SIZE=4`, `SEQ_LEN=512`, `LR=1e-4`, `WARMUP_STEPS=50`), saving to `checkpoints/local_training/sft/step_<MAX_STEPS>` (see `config.yaml` for all overrides). If you changed `PRESET` or `MAX_STEPS` in recipe `01`, pass `BASE_CHECKPOINT` (and `PRESET` so the upfront VRAM estimate matches):
+
+```bash
+PRESET=gpt-25m BASE_CHECKPOINT=checkpoints/local_training/lm/step_3000 bash recipes/local_training/02_sft_tiny_instruct/run.sh
+```

@@ -1,26 +1,18 @@
 # 02 Import HF to native
 
-This recipe imports a compatible Hugging Face causal language model
-into Minilab's native GPT checkpoint format. After the import the
-model loads through exactly the same code path as a checkpoint trained
-from scratch in the local-training track, so the later alignment
-recipes can pick it up without any HF-specific glue.
+Converts a compatible Hugging Face causal LM into Minilab's native `GPT` checkpoint format so `scripts/sft.py`, `scripts/preference.py`, `scripts/grpo.py`, and `scripts/generate.py` can load it directly.
 
 ```bash
 bash recipes/hf_to_native/02_import/run.sh
 ```
 
-Out of the box the recipe pulls `smollm2-135m`, writes the converted
-checkpoint to `checkpoints/imported/smollm2-135m`, sets the native
-context length to 512, runs on CPU, and verifies logits. The verify
-step is the load-bearing safety check: it forwards both the original
-HF model and the converted native model on a short prompt and reports
-the maximum and mean absolute logit difference. Values around 1e-5 or
-smaller mean the mapping is clean and any remaining difference is
-floating-point accumulation order rather than a structural bug.
+Defaults are `MODEL=smollm2-135m`, `SAVE_DIR=checkpoints/imported/${MODEL}`, `MAX_SEQ_LEN=512`, `DEVICE=cpu`, and `VERIFY=1`. With `VERIFY=1`, `scripts/import_hf.py` forwards both the original HF model and the mapped native `GPT` on `"The capital of France is"` and prints the maximum and mean absolute logit difference. Import defaults to CPU to avoid GPU memory pressure; pass `DEVICE=cuda` for faster verification on larger checkpoints:
 
-After import, the standard Minilab training scripts work directly on
-the imported checkpoint:
+```bash
+MODEL=smollm2-360m DEVICE=cuda bash recipes/hf_to_native/02_import/run.sh
+```
+
+Once imported, pass the checkpoint directory and its `tokenizer.json` to any native training script:
 
 ```bash
 python scripts/sft.py \
@@ -29,11 +21,6 @@ python scripts/sft.py \
   --save-dir checkpoints/imported/smollm2-135m-sft
 ```
 
-The importer currently accepts only Llama-compatible Hugging Face
-models, which today means SmolLM2. Qwen3 and Gemma3 trip the
-model-type guard in `scripts/import_hf.py` and require separate
-weight-mapping work before they can come through this path. The guard
-is intentional: silently importing a model whose attention bias or
-embedding tying differs from Llama would produce a checkpoint that
-loads but generates incorrect logits, which is a harder failure to
-debug than a refused import.
+## Supported models
+
+`_native_config` in `scripts/import_hf.py` currently accepts Llama-compatible checkpoints with `model_type="llama"`, `hidden_act="silu"`, `attention_bias=false`, `mlp_bias=false`, and `tie_word_embeddings=true`. Among the curated presets, the SmolLM2 models pass this check; Qwen3 and Gemma 3 are rejected upfront until dedicated weight mappings are added and verified.
