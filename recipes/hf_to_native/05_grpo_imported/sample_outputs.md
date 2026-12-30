@@ -31,7 +31,4 @@ Training: 100%|██████████| 25/25 [...]
 gsm8k subset (20) accuracy: 1.0/20 = 5.0%
 ```
 
-The accuracy number swings widely from seed to seed at this scale, and
-a single-digit value is the expected range for the default budget.
-It says more about how little signal twenty-five steps of two-generation
-rollouts can carry than about the RLVR method itself.
+Accuracy varies widely across seeds at 25 steps and `NUM_GENERATIONS=2`; use this run as a wiring check before scaling up both group size and steps.

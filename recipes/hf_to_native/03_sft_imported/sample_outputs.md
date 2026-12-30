@@ -15,6 +15,4 @@ Training: 100%|██████████| 100/100 [..., loss=..., lr=...]
   A: ...
 ```
 
-The parameter count above is for SmolLM2-135M. For `smollm2-360m` it
-is `361,821,120 params`, with the rest of the output format identical because
-the trainer logging is shared across model sizes.
+`smollm2-360m` reports `361,821,120 params` with the same output structure.

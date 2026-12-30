@@ -1,28 +1,11 @@
 # 05 Eval all
 
-This recipe runs `scripts/evaluate.py` over the four autoregressive
-checkpoints produced by recipes 01 through 04. Missing checkpoints are
-skipped with a notice rather than failing the pass, so the recipe is
-safe to invoke after any partial run, which is useful for inspecting
-where the pipeline stands without restarting from the beginning.
+Runs `scripts/evaluate.py` across the four checkpoints produced by stages 01 through 04 (`base`, `sft`, `preference`, and `grpo`). Any missing checkpoint is skipped with a notice, so you can run this after a partial pipeline without errors.
 
 ```bash
 bash recipes/local_training/05_eval_all/run.sh
 ```
 
-The recipe iterates over the labels `base`, `sft`, `preference`, and
-`grpo`, calling `evaluate.py` for each one in turn. Each invocation
-prints validation perplexity, a small block of generation diversity
-metrics (Distinct-1, Distinct-2, Distinct-3, and Self-BLEU-4), and a
-few sampled completions. The most informative axis at this scale is
-not perplexity but diversity. SFT and preference tuning both shrink
-the output distribution, which shows up as a Distinct-N drop relative
-to the base, while a well-behaved RLVR run partially restores
-diversity because the verifier reward does not collapse onto a single
-canonical answer the way preference labels can.
+Each evaluated checkpoint prints validation perplexity on TinyStories, generation diversity metrics (`Distinct-1`, `Distinct-2`, `Distinct-3`, and `Self-BLEU-4` over `NUM_SAMPLES`, default 10), and five sample continuations.
 
-This eval is for spotting regressions and reading the shape of the
-distributional shift across stages. It is not sized to publish
-numbers: the sample slice is deterministic but small, so a difference
-of one or two percentage points between stages is well inside the
-sampling noise floor.
+If you changed `MAX_STEPS`, `ALGORITHM`, or `SAVE_DIR` earlier, pass `BASE_CHECKPOINT`, `SFT_CHECKPOINT`, `PREFERENCE_CHECKPOINT`, or `GRPO_CHECKPOINT` (plus `DATASET` or `NUM_SAMPLES` if desired; see `config.yaml`). With `NUM_SAMPLES=10`, small differences of a few hundredths are sampling noise; raise `NUM_SAMPLES=50` when comparing runs closely.

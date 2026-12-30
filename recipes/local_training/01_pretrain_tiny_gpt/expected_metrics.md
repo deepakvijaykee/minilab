@@ -1,32 +1,18 @@
 # Expected signals
 
-The estimator prints a rough VRAM figure before training begins. When
-the GPU has less headroom than the reported peak, dropping
-`BATCH_SIZE` or `SEQ_LEN` before the run is far better than pushing
-through and triggering an out-of-memory during the first forward
-pass.
+## Saved files
 
-Initial loss on a 4k-vocab model with uniform predictions is
-`log(4096)`, which is roughly 8.3 nats. The default thousand-step run
-usually settles in the 5 to 6 range, which means the model has fit the
-marginal token distribution and is now fitting bigram and short-range
-context structure. If the loss is still above 6 at the end
-of the run, the most likely cause is a vocabulary mismatch with the
-loaded `tokenizer.json`, which leaves the model unable to attribute
-mass to the actual training tokens.
+`checkpoints/local_training/lm/step_<MAX_STEPS>/` contains:
 
-Sample quality at a thousand steps looks like fluent tokens without
-coherent narrative. The model has captured the unigram and short-range
-bigram distribution but not the longer-range story templates. Story
-coherence on TinyStories improves with both parameters and steps, and
-becomes apparent around `gpt-25m` at three thousand steps.
-Below that threshold the samples will read as text-shaped but
-narratively flat.
+- `model.pt`, `config.json`, `model_type.txt`: weights, architecture config, and model marker (`GPT`).
+- `trainer_state.pt`: optimizer, scheduler, scaler, dataloader, and RNG state for exact `--resume-from`.
+- `run_meta.json`: training config and tokenizer hash checked on resume and downstream loads.
+- `run_metrics.json`: wall time, throughput, and CUDA peak memory (also copied to `checkpoints/local_training/lm/run_metrics.json`).
 
-The trainer logs every 100 steps and evaluates every 500. TinyStories
-ships with a held-out split, so `Eval perplexity` prints at the end of
-the run. OpenWebText is the one dataset that skips evaluation, because
-it is streamed and has no fixed split to evaluate against. The
-`run_metrics.json` file is written to the final `step_<N>` directory
-and copied to the recipe save root; it holds the run's measured memory
-and timing.
+## Reading the run
+
+If `estimate_vram.py` exceeds your GPU memory before training starts, reduce `BATCH_SIZE` or `SEQ_LEN` first.
+
+With a 4,096-token vocabulary, initial cross-entropy starts near `ln(4096) ≈ 8.32`. Loss drops rapidly in the first few hundred steps and typically finishes below 5–6 by step 1,000. The progress bar refreshes every 100 steps and validation runs every 500 steps (`step 500 eval loss: ...`, `step 1000 eval loss: ...`). If loss stays stuck near 8 or above 6, check `LR` and confirm you loaded the matching `tokenizer.json` from stage 00.
+
+At the end of training, `scripts/pretrain_lm.py` prints `Eval perplexity` on the held-out TinyStories split (skipped for streaming `openwebtext`, which has no fixed validation split) along with three short continuations. Expect readable fragments at 1,000 steps of `gpt-10m`; story-level coherence usually appears around `gpt-25m` at 3,000+ steps.

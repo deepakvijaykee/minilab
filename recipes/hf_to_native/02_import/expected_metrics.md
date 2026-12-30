@@ -1,38 +1,14 @@
 # Expected signals
 
-The importer writes a self-contained native checkpoint directory.
-Every file in it has a specific reason for being there.
+## Saved files
 
-`model.pt`, `config.json`, and `model_type.txt` together describe the
-native GPT checkpoint, with `model_type.txt` reading `GPT`. These are
-the same three files that every from-scratch local-training checkpoint
-contains, so the imported model loads through the unmodified native
-trainers.
+`checkpoints/imported/<model>/` is a self-contained native checkpoint directory containing:
 
-`tokenizer.json` plus an `hf_tokenizer/` directory hold the
-tokenization state. The native `tokenizer.json` is a thin wrapper
-around the underlying Hugging Face tokenizer in `hf_tokenizer/`, so
-that downstream native code can call the same tokenization API
-regardless of where the checkpoint came from.
+- `model.pt`, `config.json`, `model_type.txt`: native `GPT` weights, config, and family marker (`GPT`).
+- `tokenizer.json` and `hf_tokenizer/`: Minilab's `HFTokenizer` JSON wrapper pointing at the saved local copy of the Hugging Face tokenizer.
+- `run_meta.json`: tokenizer signature and HF source metadata (`repo`, `alias`, `model_type`), checked by downstream trainers so mismatched tokenizers fail fast.
+- `import_meta.json`: native config and, when `VERIFY=1`, the logit-parity summary.
 
-`run_meta.json` records the tokenizer signature and the source
-metadata for the HF model the checkpoint was imported from, under a
-`source` block carrying `repo`, `alias`, and `model_type`. The trainer
-reads the signature on every subsequent run and refuses to load a
-checkpoint under a mismatched tokenizer. Without that check
-it would be possible to silently load a checkpoint under the wrong
-tokenization and produce loss curves that look superficially
-plausible but are quietly nonsensical.
+## Logit verification
 
-`import_meta.json` records the native config and, when `VERIFY=1`,
-the logit-check result. Carrying that result inside the
-checkpoint directory lets a downstream consumer confirm that the
-import was validated without re-running the comparison.
-
-With `VERIFY=1` the script forwards both the HF model and the native
-mapped model on a short prompt and reports the maximum and mean
-absolute logit difference. SmolLM2-135M usually reports a `max_abs_diff`
-around 1e-5. A value above 1e-3 indicates a real mapping bug, most
-commonly a transposed projection or a forgotten normalization scale.
-A value below 1e-5 is the floor set by fp32 accumulation order and needs
-no action.
+With `VERIFY=1`, `scripts/import_hf.py` compares fp32 logits between the source HF model and the imported native `GPT` on `"The capital of France is"`. A `max_abs_diff` around `1e-5` or lower is normal fp32 accumulation order (SmolLM2-135M usually lands around `5e-6`, Qwen3-0.6B around `4.5e-5`). Anything above `1e-3` signals a real mapping bug—such as a transposed projection, wrong `rope_base`, or missing normalization scale—and should be fixed before training on the checkpoint.

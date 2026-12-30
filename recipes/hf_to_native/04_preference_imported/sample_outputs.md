@@ -15,9 +15,4 @@ Training: 100%|██████████| 50/50 [..., loss=..., lr=...]
   A: ...
 ```
 
-With `ALGORITHM=dpo`, `ipo`, or `kto` the script prints an extra
-`Frozen reference: /path/to/minilab/...` line above the dataset line,
-because those trainers load and announce a second checkpoint, and the
-save directory becomes `smollm2-135m-<algorithm>` so the artifacts of
-different algorithms remain cleanly separated when run against the same
-SFT checkpoint.
+With `ALGORITHM=dpo`, `ipo`, or `kto`, a `Frozen reference: /path/to/minilab/...` line prints right after `Trainable:`, and output saves to `checkpoints/imported/<model>-<algorithm>/step_<MAX_STEPS>`.

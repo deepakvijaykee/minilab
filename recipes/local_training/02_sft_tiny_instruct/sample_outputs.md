@@ -27,8 +27,4 @@ Training: 100%|██████████| 500/500 [..., loss=..., lr=...]
   A: ...
 ```
 
-The exact answer text moves seed to seed, which is the expected behavior
-at this scale because the head is undertrained on factual content and
-sampling temperature surfaces that uncertainty. The Q and A scaffolding,
-in contrast, is stable across seeds and is the actual thing this stage
-is trying to install.
+Exact response text varies across seeds; the main sign that SFT worked is that completions answer the prompt format instead of continuing like TinyStories narration.

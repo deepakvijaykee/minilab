@@ -22,9 +22,4 @@ Training: 100%|██████████| 300/300 [..., loss=..., lr=...]
   A: ...
 ```
 
-For the reference-free algorithms (SimPO, ORPO, CPO, RePO) the
-`Frozen reference` line is absent, because the trainer never loads a
-second copy of the policy, and the save directory is named after the
-algorithm (`checkpoints/local_training/preference_<algorithm>`). For
-`kto`, the dataset line reports `2000 examples for kto` because each
-preference pair splits into two binary rows.
+Reference-free algorithms (`simpo`, `orpo`, `cpo`, `repo`) omit the `Frozen reference:` line and save under `checkpoints/local_training/preference_<algorithm>/step_<MAX_STEPS>`. For `kto`, the dataset line reads `2000 examples for kto`.

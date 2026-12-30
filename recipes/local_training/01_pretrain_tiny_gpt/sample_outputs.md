@@ -24,8 +24,4 @@ Eval perplexity: ...
   she was very happy ...
 ```
 
-`train` and `eval` counts are packed `seq_len` token chunks rather than
-raw story counts, and `peak CUDA memory` prints only on GPU runs. The
-reported parameter count (`7,343,360`) is for the default 4,096-token BPE
-tokenizer. With a larger vocabulary the weight-tied embedding table grows
-proportionally, so a 16,384-token `gpt-10m` lands at 10.49M parameters.
+`train` and `eval` are packed `seq_len` token chunks rather than raw story counts, and `peak CUDA memory` appears only on GPU runs. With a 16,384-token tokenizer, `gpt-10m` rises from `7,343,360` to `10,489,088` parameters due to the larger weight-tied embedding table.
