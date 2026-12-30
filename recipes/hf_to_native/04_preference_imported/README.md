@@ -12,7 +12,7 @@ Defaults run SimPO on 200 HH-RLHF preference pairs $(x, y_w, y_l)$ starting from
 
 Unlike `recipes/local_training/03_preference_tiny/` (which defaults to DPO on a 7.3M model), this stage defaults to reference-free `simpo` so it fits comfortably on an 8 GB GPU. At 135M+ parameters, keeping a frozen reference policy $\pi_{\mathrm{ref}}$ in GPU memory alongside fp32 weights, gradients, and AdamW states can approach 8 GB; SimPO drops $\pi_{\mathrm{ref}}$ and optimizes the length-averaged log-probability gap scaled by $\beta$ with a target margin $\gamma$ (`--simpo-gamma`).
 
-## Switching to methods with a reference policy $\pi_{\mathrm{ref}}$
+## Switching to reference-policy methods
 
 When you have extra VRAM and want an explicit KL penalty against the SFT policy $\pi_{\mathrm{ref}}$, switch to `dpo`, `ipo`, or `kto`:
 

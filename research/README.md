@@ -29,10 +29,12 @@ Our multi-turn RLVR trainer runs single-epoch, unclipped, reference-free policy-
 
 Two other task groups appear throughout the study. To detect catastrophic forgetting, we track three earlier skills that the initial SFT model already handles well: raw Python code repair (plain code without Markdown fences), single-tool calculator calls, and exact `<answer>` formatting. Early experiments also test single-tool calculator challenges involving signed integers, distractor numbers, error recovery, and single-turn chained arithmetic (computing an intermediate sum mentally before a single tool call), plus held-out Python repair tasks.
 
-Following standard RLHF and RLVR notation, all RL runs use batch size `1` (one prompt per optimizer step) and sample a group of $G = 4$ rollouts per prompt with binary rewards $r_1, \dots, r_G \in \{0, 1\}$, group mean $\mu = \frac{1}{G}\sum_{j=1}^G r_j$, and population standard deviation $\sigma = \mathrm{std}(r_1, \dots, r_G)$. Dr. GRPO uses mean-centered advantages:
+Following standard RLHF and RLVR notation, all RL runs use batch size `1` (one prompt per optimizer step) and sample a group of $G = 4$ rollouts per prompt with binary rewards $r_1, \dots, r_G \in \lbrace 0, 1 \rbrace$, group mean $\mu$, and population standard deviation $\sigma = \mathrm{std}(r_1, \dots, r_G)$. Dr. GRPO uses mean-centered advantages:
 
 ```math
-A_i^{\mathrm{Dr.\,GRPO}} = r_i - \mu.
+A_i^{\text{Dr. GRPO}} = r_i - \mu,
+\qquad
+\mu = \frac{1}{G}\sum_{j=1}^{G} r_j.
 ```
 
 Standard GRPO divides by $\sigma$ whenever it is nonzero (and sets the advantage to `0` on zero-variance groups):
@@ -52,8 +54,8 @@ With $\beta = 0$ and fixed $G = 4$, REINFORCE Leave-One-Out (RLOO) reduces to a 
 ```math
 A_i^{\mathrm{RLOO}}
 = r_i - \frac{1}{G-1}\sum_{j \ne i} r_j
-= \frac{G}{G-1}\,A_i^{\mathrm{Dr.\,GRPO}}
-= \frac{4}{3}\,A_i^{\mathrm{Dr.\,GRPO}}.
+= \frac{G}{G-1}\,A_i^{\text{Dr. GRPO}}
+= \frac{4}{3}\,A_i^{\text{Dr. GRPO}}.
 ```
 
 Because an uncompensated RLOO arm would mainly change gradient scale by $4/3$, we handled it algebraically rather than spending a separate run on a rescaled duplicate.
@@ -179,7 +181,7 @@ Step 25 failed our 5-step probe with `0.0%` mixed groups, yet it still beat its 
 P(\text{mixed group} \mid x) = 1 - p_x^G - (1 - p_x)^G.
 ```
 
-Across $B$ prompt groups, the expected number of informative groups is $B\,\mathbb{E}_x\!\left[1 - p_x^G - (1 - p_x)^G\right]$. Cold-start SFT shifts $p_x$, larger group size $G$ raises the mixed-group probability at fixed $p_x$, and rollout budget $B$ governs how often rare wins show up. At step 25 (mean `pass@1` = `1.9%`), 5 probe steps (`25` groups across five seeds) missed full-episode successes completely. Over 20 training steps, rare successes did appear, and because the multi-turn trainer also assigns separate binary rewards to turns 1 and 2, early updates can lift $p_x$ so later steps encounter mixed groups more often. What looked like a sharp checkpoint cliff under a short probe really depended jointly on starting accuracy, group size $G$, and rollout budget $B$. Because one step-25 seed regressed on single-tool calls, step 50 remained the first checkpoint combining strong held-out gains with full retention across all five seeds.
+Across $B$ prompt groups, the expected number of informative groups is $B \mathbb{E}_x[1 - p_x^G - (1 - p_x)^G]$. Cold-start SFT shifts $p_x$, larger group size $G$ raises the mixed-group probability at fixed $p_x$, and rollout budget $B$ governs how often rare wins show up. At step 25 (mean `pass@1` = `1.9%`), 5 probe steps (`25` groups across five seeds) missed full-episode successes completely. Over 20 training steps, rare successes did appear, and because the multi-turn trainer also assigns separate binary rewards to turns 1 and 2, early updates can lift $p_x$ so later steps encounter mixed groups more often. What looked like a sharp checkpoint cliff under a short probe really depended jointly on starting accuracy, group size $G$, and rollout budget $B$. Because one step-25 seed regressed on single-tool calls, step 50 remained the first checkpoint combining strong held-out gains with full retention across all five seeds.
 
 ![Competence map and matched RL efficacy](figures/competence_and_efficacy.png)
 
@@ -187,15 +189,15 @@ Across $B$ prompt groups, the expected number of informative groups is $B\,\math
 
 ## GRPO vs. Dr. GRPO: does objective normalization matter?
 
-Once five-seed gains replicated cleanly at step 50, we tested how much the two normalization choices separating GRPO and Dr. GRPO mattered. Standard GRPO divides group advantages by $\sigma$ (creating a difficulty bias that upweights low-variance prompts) and divides each turn's token loss by its realized length $|a_{i,m}|$ (creating a length bias that shrinks per-token updates on longer completions). Dr. GRPO drops division by $\sigma$ and normalizes token loss by the fixed maximum generation length $L_{\max}$. Because our multi-turn trainer runs single-epoch, unclipped, reference-free updates ($\beta = 0$), its loss over rollouts $i \in \{1, \dots, G\}$ and assistant turns $m \in \{1, 2, 3\}$ (with context $c_{i,m}$ and generated tokens $a_{i,m}$) isolates the two factors cleanly:
+Once five-seed gains replicated cleanly at step 50, we tested how much the two normalization choices separating GRPO and Dr. GRPO mattered. Standard GRPO divides group advantages by $\sigma$ (creating a difficulty bias that upweights low-variance prompts) and divides each turn's token loss by its realized length $\lvert a_{i,m} \rvert$ (creating a length bias that shrinks per-token updates on longer completions). Dr. GRPO drops division by $\sigma$ and normalizes token loss by the fixed maximum generation length $L_{\max}$. Because our multi-turn trainer runs single-epoch, unclipped, reference-free updates ($\beta = 0$), its loss over rollouts $i \in \lbrace 1, \dots, G \rbrace$ and assistant turns $m \in \lbrace 1, 2, 3 \rbrace$ (with context $c_{i,m}$ and generated tokens $a_{i,m}$) isolates the two factors cleanly:
 
 ```math
-\mathcal{L}(\theta) = -\frac{1}{3G}\sum_{i=1}^{G}\sum_{m=1}^{3} \frac{A_{i,m}}{Z_{i,m}} \sum_{t=1}^{|a_{i,m}|} \log \pi_\theta(a_{i,m,t} \mid c_{i,m}, a_{i,m,<t}),
+\mathcal{L}(\theta) = -\frac{1}{3G}\sum_{i=1}^{G}\sum_{m=1}^{3} \frac{A_{i,m}}{Z_{i,m}} \sum_{t=1}^{\lvert a_{i,m} \rvert} \log \pi_\theta(a_{i,m,t} \mid c_{i,m}, a_{i,m,<t}),
 ```
 
-where $Z_{i,m} = |a_{i,m}|$ for response-length normalization (GRPO) and $Z_{i,m} = L_{\max}$ for fixed-length normalization (Dr. GRPO), while $A_{i,m}$ applies $A_i^{\mathrm{GRPO}}$ or $A_i^{\mathrm{Dr.\,GRPO}}$ across the $G$ rewards at turn $m$ (held fixed as a stop-gradient weight).
+where $Z_{i,m} = \lvert a_{i,m} \rvert$ for response-length normalization (GRPO) and $Z_{i,m} = L_{\max}$ for fixed-length normalization (Dr. GRPO), while $A_{i,m}$ applies $A_i^{\mathrm{GRPO}}$ or $A_i^{\text{Dr. GRPO}}$ across the $G$ rewards at turn $m$ (held fixed as a stop-gradient weight).
 
-Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($|a_{i,m}|$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
+Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($\lvert a_{i,m} \rvert$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
 
 | Advantage | Loss normalization | Mean gain | Paired 95% CI | Positive seeds |
 |---|---|---:|---:|---:|
