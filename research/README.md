@@ -1,382 +1,248 @@
-# When Does Verifier-Guided RL Help a Small Tool-Using Model?
+# When Does RLVR Help a Small Tool-Using Model?
 
-*A controlled study of reachability, retention, matched efficacy, and objective normalization on Qwen3-0.6B.*
+*A controlled study on Qwen3-0.6B examining cold-start SFT, forgetting, rollout budgets, and GRPO vs. Dr. GRPO normalization.*
 
-## Summary
+When reinforcement learning with verifiable rewards (RLVR) stalls on a small language model, a flat reward curve rarely tells you why. The model may never sample a correct solution, leaving every group with zero variance and zero gradient. In multi-turn tool use, it may never have practiced acting after reading a live tool output. Even when training reward climbs, the policy can overfit a small set of training prompts while getting worse on held-out prompts, or forget earlier skills during cold-start SFT. Treating all of these as "RL does not work" leads to the wrong fix.
 
-When verifier-guided reinforcement learning stalls on a small language model, the reward curve looks flat for reasons that call for very different remedies. An on-policy update can amplify a working trajectory only if three conditions hold simultaneously: the policy samples that trajectory at least occasionally, the environment exposes the intermediate state on which later actions depend, and the verifier separates successes from failures within the same batch. Supervision, distillation, and RL operate on different links in that chain. Supervision changes which states and trajectories the policy visits, RL reallocates probability mass among trajectories already inside that support, and replay keeps existing skills from degrading during the handoff.
+We separated those failure modes through a controlled sequence of experiments on Qwen3-0.6B solving a two-step calculator task in Minilab. Out of the box, the imported model wrote coherent tool-like text yet scored `0.0%` exact-match accuracy on single-tool prompts, leaving group-relative RL with zero gradient. Brief format SFT gave nonzero reward variance on single-tool prompts, but on a harder evaluation suite online training reward beat a matched `lr=0` control (`+5.0` to `+12.5` points) while held-out accuracy fell (`-4.2` points on average across three seeds). Static single-turn SFT then failed completely on chained tool calls, even on training prompts the model had just seen.
 
-We tested this decomposition end to end on Qwen3-0.6B solving an exact two-tool calculator task using Minilab's native import, LoRA, `structured_output` SFT, and `agentic_trajectory` RL stack. Out of the box, the imported model carried strong language and tool priors yet achieved zero strict two-tool successes, leaving group-relative RL with zero gradient. Format-only SFT exposed sparse reward contrast, after which online training reward rose while held-out reward fell (`-4.167` percentage points across three seeds). Static curricula fared no better—failing even on seen training prompts—because they displayed second tool calls without conditioning on the returned output of the first tool. Switching to observation-conditioned trajectories raised strict two-tool success by `+70.833` percentage points across three matched seeds, and biasing replay toward at-risk canonical skills held prior behavior inside a `-5`-point non-inferiority margin on an independent 576-record audit.
+Two upstream changes fixed that stalemate. Switching cold-start SFT to multi-turn trajectories that include live tool outputs jumped two-tool accuracy by `+70.8` points, and weighting replay toward earlier skills kept forgetting within a `5`-point tolerance on a held-out retention check. With both in place, 20 steps of RLVR beat matched `lr=0` controls in all five seeds by `+20.3` points on average with zero forgetting on tracked tasks.
 
-With both reachability and retention satisfied, verifier-guided RL delivered repeatable held-out gains. At the first checkpoint passing a predeclared selector (SFT step 50), a 20-step RL run beat matched learning-rate-zero controls in all five seeds by `+20.313` percentage points on average (95% CI `[+3.069, +37.556]`) with every monitored prior skill preserved. Under that 20-step rollout budget, even the weaker step-25 predecessor improved across all five seeds (`+6.250` pp, 95% CI `[+2.620, +9.880]`), showing that the apparent competence cutoff depended on the finite sampling budget. Finally, a 2x2 factorial across advantage standardization and token-loss normalization reproduced positive learning in all four arms and every seed, while moving completion length (`-5.30` tokens, 95% CI `[-10.235, -0.365]`) at identical `pass@4` without resolving a reward difference—separating response conciseness from problem-solving support.
+Two follow-up experiments clarified what actually drove those gains. A weaker checkpoint (SFT step 25) that showed zero mixed groups on a short probe still improved in all five seeds under the 20-step budget (`+6.3` points, with one seed regressing on single-tool calls), showing that the apparent starting threshold moves with the rollout budget. Finally, all four combinations of GRPO vs. Dr. GRPO advantage and length normalization produced positive learning in every seed, while Dr. GRPO's removal of both normalizers shortened held-out completions by `5.3` tokens at identical `pass@4` without separating accuracy.
 
-## Framing the problem
+## Setup: task, model, and RLVR notation
 
-In a multi-turn tool environment, the prompt $x$, the policy $\pi_\theta$, and the tool executor jointly generate every rollout: the policy emits a tool call, the environment returns an observation, and the next call must condition on that returned value. A terminal verifier inspects only the completed episode. Three distinct failure modes can all present as "RL does not work":
-
-- **Missing support:** the policy never samples a complete, protocol-valid trajectory.
-- **Insufficient rollout contrast:** valid trajectories exist in support, yet a finite rollout budget rarely captures both a success and a failure on the same prompt.
-- **Unmonitored forgetting:** gradient updates raise target accuracy while silently erasing skills the starting checkpoint already solved reliably.
-
-Confusing these regimes wastes compute. Extra RL steps cannot invent a state-conditioned second tool call the policy never visits, larger static datasets fail when examples omit the intermediate tool observation, and a rising target curve hides regressions unless retention is audited independently.
-
-We therefore organized the study around six sequential gates, moving forward only after diagnosing which regime controlled the previous result:
-
-| Stage | Causal question | Observable | Remedy on failure |
-|---|---|---|---|
-| Execution | Do the environment, verifier, and estimator run as coded? | deterministic tasks, verifier checks, nonzero gradients, logit parity | fix implementation |
-| Support | Can the policy sample the complete target trajectory? | strict reward and `pass@4` | revise supervision or base model |
-| On-policy contrast | Do sampled groups disagree in reward? | mixed-group rate | change checkpoint, group size, or rollout budget |
-| Retention | Do prior skills survive supervision and RL? | frozen precision and capability suite | rebalance replay weights |
-| Efficacy | Does gradient learning beat continuation noise out of sample? | learned minus matched `lr=0` control | revise update or reject continuation |
-| Mechanism | Which objective factor drives the observed shift? | controlled 2x2 factorial contrasts | run factorized comparison |
-
-![Decision map for the complete experimental sequence](figures/study_decision_map.png)
-
-*Figure 1. Decision record across all twelve stages and five scientific gates (`Reward varies`, `Target reachable`, `Prior skills preserved`, `RL > matched control`, `Objective factor isolated`). Green marks a passed predeclared gate, red marks a failed gate, yellow marks an inconclusive interval or diagnostic-only run, and grey dashes mark downstream gates intentionally not tested. Infrastructure sanity runs establish execution only and are kept separate from learning evidence.*
-
-## Experimental setup
-
-### Model, adaptation, and compute
-
-- **Base policy:** Qwen3-0.6B (`596,623,360` parameters) imported natively into Minilab via `scripts/import_hf.py`. On the fp32 parity probe, native and Hugging Face logits matched to `4.48e-05` max absolute error and `4.02e-06` mean absolute error.
-- **Adaptation:** native query/value LoRA (`rank=4`, `alpha=8`) for all adapted runs, leaving base weights frozen.
-- **Supervised handoff:** the final canonical-biased replay curriculum (`--dataset structured_output --structured-curriculum canonical_replay`) ran for 100 optimizer steps at batch size 1 with 4-step gradient accumulation and learning rate `2e-5`. Throughout the competence map, one "SFT step" denotes one optimizer step along this fixed curriculum.
-- **RL rollouts:** group size $K=4$ completions per prompt. Two-tool episodes used `agentic_trajectory` three-stage rollouts (first call, second call after the first observation, and final answer) with separate action credit, at most 64 generated tokens per stage, and learning rate `1e-5` on learned arms.
-- **Hardware:** one NVIDIA L4 GPU.
-
-### The exact two-tool calculator task
-
-Each prompt asks for a composition of two additions. A valid episode follows this causal chain:
+Our main task is a two-step calculator problem. Each prompt asks the model to add two integers with a calculator tool, read the returned number, call the calculator a second time to add a third integer to that intermediate result, and report the final total inside `<answer>` tags. A valid multi-turn trajectory $\tau = (x, a_1, o_1, a_2, o_2, a_3)$ alternates model actions $a_t$ and tool observations $o_t$ (prompts omit the full formatting instructions below):
 
 ```text
-user:      Add 7 and 5, then add 3 to that result.
-assistant: {"tool":"add","arguments":{"a":7,"b":5}}
-tool:      12
-assistant: {"tool":"add","arguments":{"a":12,"b":3}}
-tool:      15
-assistant: <answer>15</answer>
+user (x):        Use the calculator twice to compute (7 + 5) + 3...
+assistant (a_1): <tool_call>{"tool":"add","arguments":{"a":7,"b":5}}</tool_call>
+tool (o_1):      <tool_result>12</tool_result> ...
+assistant (a_2): <tool_call>{"tool":"add","arguments":{"a":12,"b":3}}</tool_call>
+tool (o_2):      <tool_result>15</tool_result> ...
+assistant (a_3): <answer>15</answer>
 ```
 
-The verifier assigns terminal reward 1 only when all six conditions hold simultaneously:
+The verifier assigns binary outcome reward `1` only when six exact-match checks pass together: both tool-call turns emit valid JSON inside `<tool_call>...</tool_call>`, both call `add`, the first call uses the two source integers from the prompt, the second call uses the returned first observation and the third integer, both tool outputs match the executed calls, and the final turn emits `<answer>...</answer>` matching the second tool output. Any error gives reward `0`.
 
-- both assistant turns emit valid JSON inside the expected tool-call envelope;
-- both calls select the requested tool;
-- the first call uses the two source operands from the user prompt;
-- the second call uses the returned intermediate observation together with the final operand;
-- both environment observations match the executed calls;
-- the final turn emits the exact `<answer>...</answer>` envelope matching the second observation.
+Our multi-turn RLVR trainer runs single-epoch, unclipped, reference-free policy gradient updates (`kl_coef = 0`, no PPO clipping, equal `1/3` weight across the three assistant turns). Each turn gets its own binary exact-match reward: exact first-call execution for turn 1, exact second-call execution for turn 2, and full episode success for the final answer turn. Finer metrics (JSON validity, tool name, argument schema, answer-tag format, and grounding) are logged only for diagnosis and never used as shaped rewards.
 
-Any violation returns reward 0. Intermediate metrics (JSON validity, tool selection, argument match, observation match, answer format, and grounding) were logged strictly for diagnosis while the binary endpoint remained the sole optimization reward.
+Two other task groups appear throughout the study. To detect catastrophic forgetting, we track three earlier skills that the initial SFT model already handles well: raw Python code repair (plain code without Markdown fences), single-tool calculator calls, and exact `<answer>` formatting. Early experiments also test single-tool calculator challenges involving signed integers, distractor numbers, error recovery, and single-turn chained arithmetic (computing an intermediate sum mentally before a single tool call), plus held-out Python repair tasks.
 
-### Mixed groups and advantage algebra
-
-For a prompt with $K$ sampled rewards $r_1,\ldots,r_K$, the centered and standardized group advantages are
+Following standard RLVR notation, all RL runs use batch size `1` (one prompt per optimizer step) and sample a group of $G = 4$ rollouts per prompt with binary rewards $r_1, \dots, r_G \in \{0, 1\}$. Dr. GRPO computes mean-centered advantages:
 
 ```math
-A_i^{\mathrm{centered}} = r_i - \bar r,
-\qquad
-\bar r = \frac{1}{K}\sum_{j=1}^{K} r_j,
+A_i^{\mathrm{Dr.\,GRPO}} = r_i - \mathrm{mean}(r_1, \dots, r_G).
 ```
+
+Standard GRPO divides by the group's population standard deviation whenever it is nonzero (and sets the advantage to `0` on zero-variance groups):
 
 ```math
-A_i^{\mathrm{standardized}} =
-\frac{r_i-\bar r}{s_r + \epsilon}.
+A_i^{\mathrm{GRPO}} =
+\begin{cases}
+\dfrac{r_i - \mathrm{mean}(r_1, \dots, r_G)}{\mathrm{std}(r_1, \dots, r_G)}, & \mathrm{std}(r_1, \dots, r_G) > 0, \\[6pt]
+0, & \mathrm{std}(r_1, \dots, r_G) = 0.
+\end{cases}
 ```
 
-Whenever all $K$ rollouts fail—or all $K$ succeed—every centered advantage is identically zero. A **mixed group** contains at least one reward-1 and at least one reward-0 completion. Under a binary verifier, mixed-group rate measures directly how often a batch carries any group-relative task gradient. Positive mixed-group rate is necessary for signal without guaranteeing generalization: finite sampling can still miss rare successes, and updates can overfit a narrow prompt stream or erode prior skills.
+Whenever all $G$ rollouts fail, or all $G$ succeed, the group has zero variance and every advantage is zero. With binary rewards, a prompt contributes a gradient only when its group is mixed (at least one `1` and at least one `0`). The fraction of mixed groups therefore measures how often a batch carries learning signal, though nonzero gradients can still overfit a small prompt stream or hurt other skills.
 
-At fixed group size $K=4$, the leave-one-out REINFORCE baseline reduces to an exact scalar multiple of the centered advantage:
+At fixed $G = 4$, REINFORCE Leave-One-Out (RLOO) reduces to a constant multiple of the mean-centered Dr. GRPO advantage:
 
 ```math
-A_i^{\mathrm{LOO}}
-= r_i - \frac{1}{K-1}\sum_{j\ne i}r_j
-= \frac{K}{K-1}(r_i-\bar r)
-= \frac{4}{3}A_i^{\mathrm{centered}}.
+A_i^{\mathrm{RLOO}}
+= r_i - \frac{1}{G-1}\sum_{j \ne i} r_j
+= \frac{G}{G-1}\,A_i^{\mathrm{Dr.\,GRPO}}
+= \frac{4}{3}\,A_i^{\mathrm{Dr.\,GRPO}}.
 ```
 
-Because an uncompensated RLOO arm would mainly change effective step size by $4/3$, we treated it algebraically instead of spending an experimental corner on a rescaled duplicate.
+Because an uncompensated RLOO arm would mainly change gradient scale by $4/3$, we handled it algebraically rather than spending a separate run on a rescaled duplicate.
 
-### Counterfactual controls and metrics
+To separate genuine generalization from overfitting to the rollout stream or pipeline bugs, every RL comparison paired each trained run with a matched `lr=0` control: identical starting checkpoint, seed, prompt stream, sampling settings, step count, save/reload path, and held-out evaluation, with learning rate set to zero. On the online training stream, this control gives the exact unchanged-policy baseline on the same rollouts; on held-out prompts, it rules out reload, RNG, or evaluation drift.
 
-Every efficacy test paired each learned branch with a **no-learning control**: identical starting checkpoint, training seed, prompt stream, decoding parameters, step count, save/reload path, and held-out evaluation protocol, with learning rate set to zero. Our primary estimand is the paired seed-level difference in held-out strict reward:
+We report the gain in held-out accuracy over the `lr=0` control across three seeds (`17, 42, 73`) in early runs and five seeds (`17, 42, 73, 101, 137`) in the later checkpoint and normalization studies, summarized with two-sided 95% Student-$t$ confidence intervals. With three or five seeds, those intervals are small-sample uncertainty summaries rather than population guarantees. Training and evaluation seeds and prompts stayed strictly disjoint and were retired after each stage so later runs never reused earlier prompts. Percentages below are rounded to one decimal place from exact counts, so a reported difference or mean can occasionally differ by `0.1` points from subtracting rounded table entries.
 
-```math
-\Delta_s = \hat R_{s,\mathrm{learned}} - \hat R_{s,\mathrm{control}}.
-```
+Our main experiments used Qwen3-0.6B (`596.6M` parameters) imported natively into Minilab and checked for fp32 logit parity against Hugging Face (`4.5e-05` max and `4.0e-06` mean absolute error). Every fine-tuned run used query/value LoRA (`rank=4`, `alpha=8`) on frozen base weights, with maximum generation length $L_{\max} = 64$ tokens per turn and learning rate `1e-5` on trained RL runs, on one NVIDIA L4 GPU.
 
-Using a matched `lr=0` continuation removes sampling drift, reload effects, and evaluation jitter that raw pre/post comparisons conflate with learning. Paired seed effects are summarized with two-sided 95% Student-$t$ intervals (descriptive uncertainty ranges for $n=3$ or $n=5$ seeds). Retention non-inferiority bounds in Section 6 are computed over the much larger record-level audit (576 paired outcomes), which gives tighter precision than a three-seed summary.
+One memory fix made multi-turn RL fit on that GPU. Holding all $4 \times 3 = 12$ per-turn computation graphs at once overflowed the L4's `21.6 GB` VRAM. Streaming backward released each turn's graph right after accumulating its scaled gradient into the same optimizer step, dropping peak memory to `4.5 GB` on the sanity run and `4.7–4.8 GB` on final runs with identical gradients.
 
-Three-seed studies used training seeds `17, 42, 73`; five-seed competence and objective studies added `101, 137`. Evaluation seeds and prompt blocks stayed strictly separate from training and were retired after each study so later stages never reused earlier prompts.
+## False starts: zero variance, format SFT, and a misleading training curve
 
-We monitored six quantities across stages:
+Before changing any model or dataset, we checked whether zero reward reflected a bug or a policy that never sampled valid outputs. Deterministic task generation, hidden and metamorphic verifier tests, native checkpoint import, LoRA wiring, multi-turn credit assignment, and resume checks all passed. A local `7.37M`-parameter model then ran two 10-step CUDA loops cleanly, yet every completion collapsed into repeated `s` tokens. Rewards, variance, and advantages stayed at zero: the trainer and verifier worked, while the model never sampled a valid trajectory.
 
-- **Strict reward / `pass@1`:** mean binary terminal reward across sampled trajectories.
-- **`pass@4`:** fraction of prompts with at least one valid trajectory in 4 samples.
-- **Mixed-group rate:** fraction of 4-sample groups containing both 0 and 1 rewards.
-- **Online vs. held-out reward:** reward observed on the training rollout stream versus untouched evaluation prompts.
-- **Retention:** canonical code repair, single-tool calculator behavior, and exact answer formatting, backed by a 576-record frozen audit with a `-5` percentage-point non-inferiority margin.
-- **Diagnostics:** completion length, per-stage success, advantage statistics, clip fraction, entropy, KL, gradient norm, and GPU memory.
+Imported SmolLM2-135M and Qwen3-0.6B produced readable Python and tool-like JSON, yet both still scored `0.0%` exact-match reward on the single-tool check. We dropped SmolLM2-135M and kept Qwen3-0.6B because intermediate single-tool checks showed real partial ability (scores from `0.25` to `0.75`), failing mainly on malformed closing tags and JSON syntax. Because reward variance was zero, launching RL directly would have trained on zero gradients, so we moved upstream to cold-start SFT.
 
-## Experimental progression
+Those partial scores pointed to output formatting as the immediate bottleneck: nearly correct calls scored zero whenever a closing tag or JSON field was off. We ran 50 steps of single-turn format SFT covering raw Python repair, single-tool calls, and `<answer>` tags.
 
-### 1. Separating infrastructure execution from missing learning signal
+While checking that checkpoint, we caught and fixed two evaluation bugs before reporting numbers: enforcing EOS termination so raw Python solutions would not run into a second turn, and running the intended visible tests for code correctness. On the corrected check, single-tool accuracy rose to `93.8%` (`15/16`), exact `<answer>` formatting hit `100.0%` (`16/16`), mixed groups reached `25.0%`, code syntax hit `4/4`, and code correctness reached `3/4`. A single-seed 10-step RL run stayed flat at `93.8%`. The RL loop worked end to end, yet single-tool prompts were nearly saturated and needed a harder benchmark plus a matched `lr=0` control.
 
-Before changing any model or curriculum, we verified that zero-reward runs reflected the policy's output distribution rather than broken trainer or verifier code.
+Moving beyond those saturated single-tool prompts onto a harder held-out evaluation suite across three seeds brought our first surprise. On held-out prompts, SFT-only and the matched `lr=0` control gave identical scores in every seed (`59.4%–68.8%`), while RL dropped in all three seeds:
 
-Initial systems checks validated deterministic task generation, hidden and metamorphic verifier tests, native checkpoint conversion, LoRA parameter ownership, multi-turn action attribution, checkpoint metadata guards, and end-to-end L4 execution. A local `7.37M`-parameter sanity-check policy completed two separate 10-step CUDA runs cleanly, yet every completion degenerated into repeated `s` tokens. Rewards, reward variance, and advantages stayed identically zero: the estimator executed cleanly while its task component vanished.
+| Seed | SFT-only | RL | `lr=0` control | RL - control |
+|---:|---:|---:|---:|---:|
+| 17 | 59.4% | 56.3% | 59.4% | -3.1 pp |
+| 42 | 65.6% | 62.5% | 65.6% | -3.1 pp |
+| 73 | 68.8% | 62.5% | 68.8% | -6.3 pp |
+| **Mean** |  |  |  | **-4.2 pp** |
 
-Imported SmolLM2-135M and Qwen3-0.6B produced coherent code and tool-like text, yet strict terminal reward remained zero for both. We dropped SmolLM2-135M and retained Qwen3-0.6B because single-tool diagnostics showed meaningful partial tool competence (intermediate stage scores from `0.25` to `0.75`) failing mainly on malformed closing envelopes. With zero terminal variance, we halted the planned RL launch before spending compute on zero gradients.
-
-### 2. Format supervision moves valid completions into support
-
-Partial tool scores pointed to protocol closure as the immediate bottleneck: nearly correct trajectories still received zero whenever the final envelope missed a closing tag or JSON field. To test whether format supervision alone could expose reward contrast, we ran 50 steps of `structured_output` SFT covering raw Python, tool calls, and `<answer>` envelopes. After correcting EOS handling in the evaluator, the pre-RL probe measured:
-
-| Diagnostic | Result |
-|---|---:|
-| Strict single-tool terminal success | 15/16 = 93.75% |
-| Exact answer format | 16/16 = 100% |
-| Mixed four-sample groups | 25% |
-| Code syntax | 4/4 |
-| Code semantics (after visible-test correction) | 3/4 |
-
-Mixed groups were now non-zero, passing the support gate. A single-seed 10-step RL continuation stayed flat (`93.75%` to `93.75%`), confirming end-to-end execution while leaving policy efficacy unresolved without a matched control.
+The paired 95% confidence interval was `[-8.6, +0.3]` points, with no positive seed. On the online training rollouts, however, RL beat the `lr=0` control in every seed by `+12.5`, `+10.0`, and `+5.0` points.
 
 ![Reward signal formation and the online/held-out mismatch](figures/signal_and_evaluation.png)
 
-*Figure 2. (A) Strict terminal success and mixed-group rates across the `Tiny 7M policy`, `Imported Qwen3-0.6B`, and `After exact-envelope SFT`; format supervision moved both above zero. (B) On the subsequent three-seed harder-suite test, every seed gained online training reward over its `lr=0` control (`+12.5%`, `+10.0%`, `+5.0%`) while losing held-out strict reward (`-3.125%`, `-3.125%`, `-6.25%`). Grey lines connect the two measurements for each seed.*
+*Figure 1. (A) Exact-match accuracy and mixed-group rate on single-tool prompts across the tiny 7M model, imported Qwen3-0.6B, and Qwen3-0.6B after 50 steps of format SFT (labeled `After exact-envelope SFT`). (B) On the subsequent three-seed harder evaluation suite, RL beat the `lr=0` control on the online training rollouts in every seed (`+12.5%`, `+10.0%`, `+5.0%`) while losing held-out accuracy in every seed (`-3.1%`, `-3.1%`, `-6.3%`; two seeds coincide at `-3.1%`). Grey lines connect the two measurements for each seed.*
 
-### 3. Matched controls reverse the online-reward signal
+Online training reward pointed in the opposite direction from held-out accuracy. Watching the training curve alone would have mistaken overfitting to a narrow prompt stream for progress and pushed us to train RL longer. Instead, the held-out drop pointed back upstream to what cold-start SFT was actually teaching.
 
-Moving to a harder evaluation suite, we compared SFT-only, learned RL, and matched `lr=0` controls across three seeds:
+## Multi-turn SFT needs live tool outputs, and triggers forgetting
 
-| Seed | SFT-only | Learned RL | No-learning control | Learned - control |
-|---:|---:|---:|---:|---:|
-| 17 | 59.375% | 56.250% | 59.375% | -3.125 pp |
-| 42 | 65.625% | 62.500% | 65.625% | -3.125 pp |
-| 73 | 68.750% | 62.500% | 68.750% | -6.250 pp |
-| **Mean effect** |  |  |  | **-4.167 pp** |
+We next checked whether broader or upweighted single-turn SFT could teach harder code repair and chained arithmetic before returning to RL. Three tests across three seeds all hit a wall:
 
-Every seed regressed out of sample (mean `-4.167 pp`, paired 95% CI `[-8.65, +0.32]`). On the online training stream, however, learned minus control was positive in all three seeds (`+12.5`, `+10.0`, and `+5.0` points).
-
-The matched control prevented a costly mistake. Reading the online training curve alone would have mistaken overfitting to a narrow rollout stream for real progress and pushed us toward longer RL runs. Instead, the negative held-out shift pointed back upstream to how the source checkpoint was supervised.
-
-### 4. Static curricula omit the intermediate environment state
-
-Three follow-up SFT interventions tested whether wider task variety or heavier weighting on static two-tool examples could unlock chained calculator calls:
-
-| Intervention | Three-seed outcome | Decision |
+| SFT change | Three-seed outcome | Decision |
 |---|---|---|
-| Broad hard-task curriculum (12 training code families) | Held-out challenge code rose from `12.5%` to `25.0%` in every seed (below the declared 25-point gain); chained reward stayed `0%` | Do not launch RL |
-| Chain-weighted presentation SFT vs. matched basic SFT | Exact second-call arguments stayed `0%` in every seed; some canonical checks regressed | Reject curriculum |
-| Seen / adjacent / fixed prompt diagnostic | Exact arguments stayed `0%` on sampled training rows, neighboring rows, and a fixed set in every seed | Replace supervision unit |
+| Broader hard-task SFT (12 Python families + harder single-tool prompts) | Held-out challenge code rose from `12.5%` to `25.0%` in every seed (below our 25-point target); chained calculator accuracy stayed `0.0%` | Skip RL |
+| Chain-weighted single-turn SFT vs. baseline SFT | Exact chained arguments stayed `0.0%` in every seed; some earlier skills regressed | Reject dataset |
+| Seen / neighboring / fixed prompt check | Exact chained arguments stayed `0.0%` on seen training prompts, neighboring prompts, and a fixed set in every seed | Change training format |
 
-Scoring `0%` on *seen training rows* ruled out a held-out generalization story. Presentation-only demonstrations showed text resembling a second tool call without reproducing the causal state in which that call must be chosen—namely, **after observing the returned output of the first tool**. Adding more static examples could not repair a missing conditional transition.
+Scoring `0.0%` on seen training prompts ruled out ordinary overfitting or dataset size. In a two-tool episode, the rollout distribution factorizes across model turns and environment outputs:
 
-### 5. Observation-conditioned trajectories unlock reachability
+```math
+\pi_\theta(a_1 \mid x)\;P(o_1 \mid x, a_1)\;
+\pi_\theta(a_2 \mid x, a_1, o_1)\;P(o_2 \mid x, a_1, o_1, a_2)\;
+\pi_\theta(a_3 \mid x, a_1, o_1, a_2, o_2).
+```
 
-We changed the supervised unit from presentation-only text to full two-tool trajectories containing both tool observations, holding the rest of the SFT recipe matched:
+The single-turn chained examples asked the model to compute an intermediate sum mentally and emit the resulting tool call in one turn, never exposing the multi-turn history $(x, a_1, o_1)$ where the second call is chosen *after* executing the first tool and reading its output $o_1$. Adding more single-turn examples could not teach a transition the training data never contained.
 
-| Seed | Presentation-only SFT | Observation-conditioned SFT | Gain |
+We switched both the task and the SFT examples to full multi-turn trajectories containing both tool outputs, keeping the rest of the SFT recipe identical. Evaluated on the two-tool task across three seeds, the matched single-turn SFT baseline occasionally stumbled into a valid episode (`6.3%` mean), whereas multi-turn trajectory SFT jumped by `+70.8` percentage points:
+
+| Seed | Single-turn SFT baseline | Multi-turn trajectory SFT | Gain |
 |---:|---:|---:|---:|
-| 17 | 9.375% | 68.750% | +59.375 pp |
-| 42 | 6.250% | 78.125% | +71.875 pp |
-| 73 | 3.125% | 84.375% | +81.250 pp |
-| **Mean** | **6.250%** | **77.083%** | **+70.833 pp** |
+| 17 | 9.4% | 68.8% | +59.4 pp |
+| 42 | 6.3% | 78.1% | +71.9 pp |
+| 73 | 3.1% | 84.4% | +81.3 pp |
+| **Mean** | **6.3%** | **77.1%** | **+70.8 pp** |
 
-First- and second-call intermediate accuracies climbed in lockstep with terminal reward, confirming that conditioning on the returned tool output supplied the missing state. Yet canonical code repair, single-tool calculator calls, and exact formatting regressed in every seed. Reachability was solved; retention had broken.
+First- and second-call accuracies climbed together with episode reward, confirming that conditioning on the returned tool output supplied the missing context. Yet every seed lost accuracy on the three earlier skills: raw Python repair, single-tool calculator calls, and exact `<answer>` formatting.
 
-### 6. Canonical-biased replay satisfies retention
+Mixing the task families uniformly did not fix that forgetting. Uniform replay SFT (`1/3` raw Python, `1/3` single-tool calls and answers, `1/3` two-tool turns) kept two-tool accuracy high (`78.1%`, `71.9%`, and `78.1%`) and passed small spot checks, yet failed a larger held-out retention check.
 
-An equal-family replay mixture kept two-tool reward high (`78.125%`, `71.875%`, and `78.125%`) and cleared small diagnostic checks, yet failed the larger frozen precision audit (96 outcomes per checkpoint and seed; 576 paired evaluations total):
+That retention check evaluated `96` earlier-skill prompts per checkpoint and seed across paired candidate and baseline SFT checkpoints (`96 × 2 × 3 = 576` evaluations, or `288` paired outcomes), checking a one-sided 95% lower bound against a `-5`-point regression tolerance. Unlike the three-seed RL intervals elsewhere in this report, these retention bounds were computed across individual evaluations in the full 576-evaluation check rather than across three seed means, which is why they are tighter than a three-seed interval over the same shifts. Under uniform replay, seed-level shifts on earlier skills were `-10.4`, `-2.1`, and `+1.0` points (mean `-3.8` points), with a one-sided 95% lower bound of `-7.8` points, crossing the `-5`-point limit. A small sanity check would have promoted a forgetting checkpoint by mistake.
 
-- Seed-level canonical effects: `-10.417`, `-2.083`, and `+1.042` points (mean `-3.819`).
-- One-sided 95% lower bound: `-7.787` points, falling below the `-5`-point non-inferiority margin.
+Because forgetting hit earlier skills unevenly, replay weights had to favor the fragile tasks rather than splitting data evenly by task name. Our weighted replay dataset (`1,200` examples) combined `400` raw Python examples and `500` single-tool examples (`250` tool calls and `250` final answers) with `300` two-tool turns (`100` per turn), trained for `100` optimizer steps at batch size 1 with 4-step gradient accumulation and learning rate `2e-5`. Against that exact same single-turn SFT baseline (`6.3%` mean), it kept nearly all of the two-tool gain:
 
-A small preservation suite would have promoted that checkpoint family by mistake. Because forgetting proved asymmetric across skills, we shifted replay mass directly toward the canonical behaviors at risk. The revised 1,200-record `canonical_replay` dataset paired 400 raw examples and 500 canonical examples (250 tool and 250 answer) with 300 two-tool stages (100 per trajectory stage). After 100 optimizer steps:
-
-| Seed | Matched basic SFT | Canonical-biased replay | Gain |
+| Seed | Single-turn SFT baseline | Weighted replay SFT | Gain |
 |---:|---:|---:|---:|
-| 17 | 9.375% | 65.625% | +56.250 pp |
-| 42 | 6.250% | 81.250% | +75.000 pp |
-| 73 | 3.125% | 78.125% | +75.000 pp |
-| **Mean** | **6.250%** | **75.000%** | **+68.750 pp** |
+| 17 | 9.4% | 65.6% | +56.3 pp |
+| 42 | 6.3% | 81.3% | +75.0 pp |
+| 73 | 3.1% | 78.1% | +75.0 pp |
+| **Mean** | **6.3%** | **75.0%** | **+68.8 pp** |
 
-On the same 576-record independent audit:
-
-- Seed-level canonical effects: `-3.125`, `-1.042`, and `0` points (mean `-1.389`).
-- One-sided 95% lower bound: `-3.353` points, safely above the `-5`-point margin.
-- Every candidate reward and answer-format floor passed.
-
-These checkpoints were the first family eligible for RL.
+On the same 576-evaluation retention check, seed-level shifts shrank to `-3.1`, `-1.0`, and `0.0` points (mean `-1.4` points). The one-sided 95% lower bound rose to `-3.4` points, staying safely inside the `-5`-point tolerance while meeting every reward and formatting check.
 
 ![Trajectory reachability and replay preservation](figures/curriculum_handoff.png)
 
-*Figure 3. (A) Paired three-seed strict two-tool success jumping from `Presentation-only SFT` (`3.125%–9.375%`) to `Observation-conditioned SFT` (`68.75%–84.375%`). (B) Independent 576-record canonical precision audit: dots show seed effects, diamonds show means, and downward whiskers show the one-sided 95% lower bound against the `-5 pp margin` dashed line. `Equal-family replay` crossed the margin (`-7.79%`), while `Canonical-biased replay` stayed above it (`-3.35%`).*
+*Figure 2. (A) Paired three-seed two-tool accuracy comparing single-turn SFT (`3.1%–9.4%`, labeled `Presentation-only SFT`) against multi-turn trajectory SFT (`68.8%–84.4%`, labeled `Observation-conditioned SFT`). (B) Independent 576-evaluation retention check on earlier skills (`96` checks per checkpoint and seed vs. baseline SFT, labeled `control` on the y-axis): dots show seed shifts, diamonds show means, and downward whiskers show the evaluation-level one-sided 95% lower bound against the `-5 pp` tolerance. Uniform replay (`Equal-family replay`) crossed the limit (`-7.8 pp`), while weighted replay (`Canonical-biased replay`) stayed above it (`-3.4 pp`).*
 
-### 7. First paired RL run motivates higher resolution
+For the first time, we had a cold-start SFT checkpoint that both solved multi-turn two-tool episodes and preserved earlier skills. We could now test RLVR cleanly.
 
-The accepted `canonical_replay` checkpoints entered a three-seed, 10-step matched RL test (16 training prompts x 4 generations; evaluated on 8 untouched prompts x 4 generations). Learned minus control effects were `0`, `+6.25`, and `+9.375` points—mean `+5.208` points, paired 95% CI `[-6.65, +17.07]`. Two of three seeds were positive and every retention check passed.
+## When RLVR works, and why the starting threshold moves with budget
 
-That wide interval left three hypotheses alive: a genuine gain masked by small-sample seed variance, an update too brief to separate from zero, or an unstable local improvement. Simply extending those same arms on the same prompts would have confounded longer training with stream adaptation. We instead designed a cleaner measurement: a five-seed competence map across fresh prompts with a predeclared selector.
+Starting from those step-100 replay checkpoints (averaging `75.0%` two-tool accuracy across three seeds), we ran an initial three-seed, 10-step RL pilot: a 16-prompt training pool sampled at 1 prompt and 4 rollouts per step, evaluated on 8 untouched prompts (`32` held-out rollouts per seed). RL minus `lr=0` held-out gains were `0.0`, `+6.3`, and `+9.4` points (mean `+5.2` points, paired 95% CI `[-6.6, +17.1]`), with every retention check passing.
 
-### 8. Competence map and five-seed 20-step RL efficacy
+Two of three seeds improved, yet the wide interval could not separate a genuine gain from seed noise, and step-100 checkpoints already sat near `75%` with modest headroom. Running more steps on those same prompts would have mixed longer training with overfitting to that prompt pool.
 
-Five independent `canonical_replay` SFT trajectories were probed at optimizer steps `0, 25, 50, 75, 100`. Before inspecting outcomes, a checkpoint passed the frozen selector only if it met all four thresholds:
+We therefore scaled up to five seeds (`17, 42, 73, 101, 137`) and fresh prompts, probing five independent weighted-replay SFT runs at optimizer steps `0, 25, 50, 75, 100` (where one "SFT step" is one optimizer step along this curriculum, not a universal unit of capability). Before running RL, we fixed four starting-checkpoint criteria: mean held-out mixed-group rate `>= 20%` (8 fresh prompts × 4 rollouts per seed, 40 groups total), mean short-probe mixed-group rate `>= 20%` across 5 `lr=0` steps at batch size 1 over a 16-prompt pool (25 groups across five seeds), at least 4 of 5 seeds seeing a mixed group during that probe, and mean held-out `pass@4 >= 25%`.
 
-- mean held-out mixed-group rate `>= 20%` (8 prompts x 4 samples per seed);
-- mean short-probe mixed-group rate `>= 20%` (5 `lr=0` steps over 16 prompts);
-- at least 4 of 5 seeds observing a mixed group during the short probe;
-- mean held-out `pass@4 >= 25%`.
-
-| SFT step | Strict reward | `pass@4` | Held-out mixed groups | Short-probe mixed groups | Selector |
+| SFT step | `pass@1` | `pass@4` | Held-out mixed groups | Short-probe mixed groups | Check |
 |---:|---:|---:|---:|---:|---|
-| 0 | 0.000% | 0.0% | 0.0% | 0.0% | Fail |
-| 25 | 1.875% | 7.5% | 7.5% | 0.0% | Fail |
-| 50 | 36.875% | 82.5% | 80.0% | 88.0% | First pass |
-| 75 | 68.125% | 97.5% | 85.0% | 80.0% | Pass |
-| 100 | 68.750% | 97.5% | 80.0% | 76.0% | Pass |
+| 0 | 0.0% | 0.0% | 0.0% | 0.0% | Fail |
+| 25 | 1.9% | 7.5% | 7.5% | 0.0% | Fail |
+| 50 | 36.9% | 82.5% | 80.0% | 88.0% | First pass |
+| 75 | 68.1% | 97.5% | 85.0% | 80.0% | Pass |
+| 100 | 68.8% | 97.5% | 80.0% | 76.0% | Pass |
 
-We then ran a fresh 20-step matched RL block (16 prompts x 4 samples per arm and seed) starting from both step 50 and its step-25 predecessor:
+*(Step 100 averages `68.8%` here versus `75.0%` in the three-seed table because this map evaluates five fresh SFT runs on a new 8-prompt held-out split.)* Step 50 was the first checkpoint to pass. Within four tries it already solved `82.5%` of prompts (`pass@4`), giving mixed groups `80%–88%` of the time, while its `pass@1` (`36.9%`) still left wide headroom for RL.
 
-| Source checkpoint | Seed effects (learned - control) | Mean effect | Paired 95% CI | Retention |
+We then ran a fresh 20-step RL block (16 training prompts and 16 fresh held-out prompts, `64` held-out rollouts per arm and seed) starting from both step 50 and step 25:
+
+| Starting checkpoint | Per-seed gain (RL - `lr=0` control) | Mean gain | Paired 95% CI | Retention |
 |---|---|---:|---:|---|
-| SFT step 25 | +6.25, +4.6875, +10.9375, +3.125, +6.25 pp | +6.250 pp | [+2.620, +9.880] | 1 seed regressed single-tool check |
-| SFT step 50 | +14.0625, +28.125, +6.25, +40.625, +12.5 pp | +20.313 pp | [+3.069, +37.556] | All 5 seeds preserved |
+| SFT step 25 | `+6.3, +4.7, +10.9, +3.1, +6.3` pp | +6.3 pp | `[+2.6, +9.9]` | 1 of 5 seeds regressed single-tool check |
+| SFT step 50 | `+14.1, +28.1, +6.3, +40.6, +12.5` pp | +20.3 pp | `[+3.1, +37.6]` | All 5 seeds preserved |
 
-Both levels improved over their matched `lr=0` controls in every seed, with a step-50 minus step-25 difference-in-differences of `+14.063` points (95% CI `[-6.424, +34.549]`). Step 25's result revised our interpretation of the selector: although a 5-step probe saw zero mixed groups at step 25, 20 steps of rollouts sampled enough rare wins for every seed to learn—though one seed lost single-tool retention. Step 50 remained the first operating point combining strong held-out gains with full retention across all five seeds.
+At step 50, RLVR beat its matched `lr=0` control in all five seeds by `+20.3` percentage points on average, with every tracked skill preserved. The gap between step 50 and step 25 averaged `+14.1` points (95% CI `[-6.4, +34.5]`).
+
+Step 25 failed our 5-step probe with `0.0%` mixed groups, yet it still beat its `lr=0` control in all five seeds under 20 steps of rollouts (`+6.3` points on average). Elementary probability explains why. If a policy solves prompt $x$ with probability $p_x$, a group of $G$ binary rollouts has nonzero variance with probability
+
+```math
+P(\text{mixed group} \mid x) = 1 - p_x^G - (1 - p_x)^G.
+```
+
+Across $B$ prompt groups, the expected number of informative groups is $B\,\mathbb{E}_x\!\left[1 - p_x^G - (1 - p_x)^G\right]$. Cold-start SFT shifts $p_x$, larger group size $G$ raises the mixed-group probability at fixed $p_x$, and rollout budget $B$ governs how often rare wins show up. At step 25 ($p_x \approx 1.9\%$), 5 probe steps (`25` groups across five seeds) missed full-episode successes completely. Over 20 training steps, rare successes did appear, and because the multi-turn trainer also assigns separate binary rewards to turns 1 and 2, early updates can lift $p_x$ so later steps encounter mixed groups more often. What looked like a sharp checkpoint cliff under a short probe really depended jointly on starting accuracy, group size $G$, and rollout budget $B$. Because one step-25 seed regressed on single-tool calls, step 50 remained the first checkpoint combining strong held-out gains with full retention across all five seeds.
 
 ![Competence map and matched RL efficacy](figures/competence_and_efficacy.png)
 
-*Figure 4. (A) Five-seed competence map showing `pass@4`, `held-out mixed groups`, and `short-probe mixed groups` across SFT steps `0–100`; the vertical dashed line marks step 50 (`first level passing the frozen selector`). (B) Earlier three-seed, 10-step matched estimate (`mean +5.21 pp`, `95% CI [-6.65, +17.07]`). (C) Fresh five-seed, 20-step comparison: both `Step 25` (`+6.25 pp`, one seed regressed) and `Step 50` (`+20.31 pp`, all seeds preserved) improved over matched controls in every seed. Points are seed effects; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
+*Figure 3. (A) Five-seed checkpoint curve across weighted-replay SFT steps `0–100`; the vertical dashed line marks step 50, the first checkpoint passing the pre-specified threshold (`frozen selector` on the plot). (B) Earlier three-seed, 10-step pilot from step 100 (`mean +5.21 pp`, 95% CI `[-6.65, +17.07]` printed to two decimals on the plot; exact lower bound `-6.650` rounds to `-6.6` at one decimal). (C) Fresh five-seed, 20-step RL block: both step 25 (`+6.3 pp`, one seed regressed) and step 50 (`+20.3 pp`, all seeds preserved) beat matched `lr=0` controls in every seed. Points are seed gains; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
 
-### 9. Factorizing advantage scaling and token-loss normalization
+## GRPO vs. Dr. GRPO: does objective normalization matter?
 
-Once efficacy replicated at step 50, we tested which part of the RL objective drove the gain. On a fresh five-seed, 20-step block using the same step-50 checkpoints and matched `lr=0` controls, we ran a 2x2 factorial (`--agentic-advantage-estimator` x `--agentic-loss-normalizer`) crossing:
+Once five-seed gains replicated cleanly at step 50, we tested how much the two normalization choices separating GRPO and Dr. GRPO mattered. Standard GRPO divides group advantages by reward standard deviation (creating a difficulty bias that upweights low-variance prompts) and divides each completion's token loss by its own length $|a_i|$ (creating a length bias that shrinks per-token updates on longer completions). Dr. GRPO drops standard-deviation scaling and normalizes token loss by the fixed maximum generation length $L_{\max}$. Because our multi-turn trainer runs single-epoch, unclipped, reference-free updates (`kl_coef = 0`), crossing these two factors isolates them cleanly without clipping or KL interactions.
 
-1. standardized versus centered group advantages;
-2. token loss normalized by realized response length versus a fixed generation budget.
+Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($|a_i|$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
 
-All four arms beat their matched controls in all five seeds and passed every retention check:
-
-| Advantage | Token-loss normalization | Mean reward effect | Paired 95% CI | Positive seeds |
+| Advantage | Loss normalization | Mean gain | Paired 95% CI | Positive seeds |
 |---|---|---:|---:|---:|
-| Standardized | Response mean | +17.188 pp | [+9.071, +25.304] | 5/5 |
-| Centered | Response mean | +17.500 pp | [+7.665, +27.335] | 5/5 |
-| Standardized | Fixed generation budget | +21.875 pp | [+12.272, +31.478] | 5/5 |
-| Centered | Fixed generation budget | +22.188 pp | [+15.411, +28.964] | 5/5 |
+| Standardized (GRPO) | Response length $\lvert a_i \rvert$ | +17.2 pp | `[+9.1, +25.3]` | 5/5 |
+| Centered (Dr. GRPO) | Response length $\lvert a_i \rvert$ | +17.5 pp | `[+7.7, +27.3]` | 5/5 |
+| Standardized (GRPO) | Fixed $L_{\max}$ | +21.9 pp | `[+12.3, +31.5]` | 5/5 |
+| Centered (Dr. GRPO) | Fixed $L_{\max}$ | +22.2 pp | `[+15.4, +29.0]` | 5/5 |
 
-The predeclared corner contrast—centered + fixed budget minus standardized + response mean—yielded seed-level reward differences of `+9.375`, `0`, `+4.6875`, `0`, and `+10.9375` points (mean `+5.00` pp, 95% CI `[-1.346, +11.346]`). No reward contrast excluded zero, so the factorial confirmed robustness of the RL gain across all four variants without ranking them by reward.
+Before running the experiment, we chose the direct Dr. GRPO minus GRPO comparison (centered + fixed $L_{\max}$ minus standardized + response length). On held-out accuracy, seed differences were `+9.4`, `0.0`, `+4.7`, `0.0`, and `+10.9` points (mean `+5.0` points, 95% CI `[-1.3, +11.3]`). Although mean gains moved more when switching to fixed-length loss (`+4.7` points under both advantage estimators) than when dropping standard-deviation scaling (`+0.3` points under both loss normalizers), no accuracy comparison excluded zero. Positive RLVR learning therefore replicated across all four combinations without clearly ranking them on accuracy, and failing to separate them statistically does not prove they are identical.
 
-Completion length moved cleanly across all five seeds. Under the exact same primary contrast, centered + fixed budget shortened responses by `4.83`, `4.55`, `1.56`, `12.03`, and `3.53` tokens (mean `-5.30` tokens, 95% CI `[-10.235, -0.365]`), while `pass@4` was identical between the two corners in every seed. Dropping both normalizers altered response conciseness without changing how many prompts the policy could solve.
+Completion length moved cleanly across every seed. Under that exact same Dr. GRPO minus GRPO comparison, dropping both normalizers shortened mean held-out completions in all five seeds by `-4.8`, `-4.6`, `-1.6`, `-12.0`, and `-3.5` tokens (mean `-5.3` tokens, 95% CI `[-10.2, -0.4]`), while `pass@4` stayed identical between the two runs in every seed. Because valid calculator trajectories follow a nearly fixed grammar, that reduction across held-out rollouts reflects shorter or fewer verbose failures (since fixed-length normalization $1/L_{\max}$ stops diluting per-token penalties on long incorrect outputs) alongside compact passing episodes. Dropping both normalizers shifted mean response length reliably without changing how many prompts the model solved within four tries.
 
 ![Objective-factorization results](figures/objective_factorization.png)
 
-*Figure 5. (A) All four 2x2 objective variants improved held-out reward over matched `lr=0` controls across all five seeds. (B) The predeclared corner contrast (centered + fixed budget minus standardized + response mean) stayed inconclusive on reward (`+5.00 pp`, 95% CI crossing `0.0%`). (C) The same contrast shortened completions in all five seeds (`-5.30` tokens, 95% CI strictly below `0`). Points are paired seed effects; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
+*Figure 4. (A) All four GRPO / Dr. GRPO normalization variants beat matched `lr=0` controls across all five seeds on the fresh 20-step block. (B) The pre-specified Dr. GRPO minus GRPO comparison (centered + fixed budget minus standardized + response mean) was inconclusive on held-out accuracy (`+5.0 pp`, 95% CI crossing `0.0%`). (C) The same comparison shortened mean held-out completions in all five seeds (`-5.3` tokens, 95% CI strictly below `0`). Points are paired seed differences; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
 
-## Mechanistic synthesis
+## What this shows, and how it fits the literature
 
-Putting the nine experiments together yields five clean mathematical principles that explain both the failures and the wins.
-
-### Supervision shapes occupancy; RL reallocates mass within it
-
-The task-directed component of an on-policy gradient is
+Across all stages, the on-policy gradient is
 
 ```math
-g(\theta) =
-\mathbb{E}_{x,\tau\sim\pi_\theta}
-\left[A(x,\tau)\nabla_\theta\log\pi_\theta(\tau\mid x)\right].
+\nabla_\theta J(\theta) =
+\mathbb{E}_{x,\,\tau \sim \pi_\theta}
+\left[A(x, \tau)\,\nabla_\theta \log \pi_\theta(\tau \mid x)\right].
 ```
 
-The verifier supplies $A(x,\tau)$, while the current policy $\pi_\theta$ determines which trajectories ever enter the expectation. When Qwen3-0.6B sampled zero valid two-tool episodes, centered advantages vanished. Observation-conditioned SFT shifted $\pi_\theta(\tau\mid x)$ so valid trajectories entered the rollout distribution, giving RL nonzero contrast to concentrate probability mass onto working behavior. Large pretrained models can sometimes start inside that informative band—enabling RL without preliminary SFT—whereas a 0.6B model on an exact multi-turn protocol began outside it.
+The verifier supplies $A(x, \tau)$, while the current policy $\pi_\theta$ determines which trajectories ever enter the expectation. That split explains why cold-start SFT and RL-zero coexist in [DeepSeek-R1](https://arxiv.org/abs/2501.12948). A large base model can already sample working reasoning paths within a finite rollout budget without cold-start SFT, whereas a 0.6B model on an exact multi-turn tool task started outside that support. Multi-turn cold-start SFT moved valid trajectories into the rollout distribution, and RLVR then lifted held-out accuracy. Our gains establish higher `pass@1` under $G = 4$, which does not by itself tell apart probability sharpening from genuinely new solution modes; as [Yue et al.](https://arxiv.org/abs/2504.13837) show, separating the two requires evaluating `pass@k` at much larger $k$.
 
-### Multi-turn reachability depends on state-conditioned transitions
+In multi-turn tool use, exposing real environment observations during SFT is the decisive step. Because early actions change every downstream observation, single-turn demonstrations leave a policy calibrated to static text while failing under live tool outputs. This connects our multi-turn SFT jump directly to on-policy distillation: [Generalized Knowledge Distillation](https://arxiv.org/abs/2306.13649) trains on student rollouts to close train-inference mismatch, [Step-wise On-policy Distillation (SOD)](https://arxiv.org/abs/2605.07725) shows how an early agent mistake cascades across later observations, and [Self-Supervised On-Policy Distillation (SSOPD)](https://arxiv.org/abs/2605.17497) turns correct-vs-wrong contrasts inside a mixed group into dense token-level supervision.
 
-A two-tool rollout factorizes across policy actions and environment transitions:
+Seen together, off-policy trajectory SFT, on-policy distillation, and sparse RLVR sit along one spectrum trading off state coverage, feedback density, and freedom from imitating a teacher's wording. We did not run an on-policy distillation arm here, making hybrid training (dense teacher guidance to cover student states quickly, followed by RLVR once mixed groups appear) a natural next test.
 
-```math
-\pi(a_1\mid x)\;P(o_1\mid x,a_1)\;
-\pi(a_2\mid x,a_1,o_1)\;P(o_2\mid \cdots)\;
-\pi(a_3\mid x,a_1,o_1,a_2,o_2).
-```
+Our checkpoint curve and GRPO vs. Dr. GRPO comparison also match recent analyses of group-relative policy gradients. The [group-standard-deviation identity](https://arxiv.org/abs/2607.00152) frames GRPO, Dr. GRPO, and DAPO as three operations on group reward dispersion, showing why mixed groups drive updates while zero-variance groups contribute nothing. [RLOO](https://arxiv.org/abs/2402.14740) clarifies why leave-one-out reduces to a constant multiple of mean-centered advantages at fixed $G$, and [Understanding R1-Zero-Like Training](https://arxiv.org/abs/2503.20783) (Dr. GRPO) identifies the length bias from GRPO's normalizers, which our 2×2 study separated empirically from `pass@4`. Across the full sequence, solving support, forgetting, and held-out evaluation against matched controls mattered far more to whether RLVR worked than tuning the normalization denominator.
 
-Presentation-only data showed tokens resembling $a_2$ without conditioning on $(x, a_1, o_1)$, causing failure even on seen training rows. Training on actual trajectories directly supervised $\pi(a_2\mid x, a_1, o_1)$, accounting for the `+70.833`-point jump. In general agentic settings, early actions shift every downstream observation distribution, so flattened or final-answer-only demonstrations routinely leave policies calibrated to teacher text while failing under live environment states.
+![Decision map for the complete experimental sequence](figures/study_decision_map.png)
 
-### Competence, group size, and rollout budget interact jointly
+*Figure 5. Summary of all twelve experimental stages across five checks (`Reward varies`, `Target reachable`, `Prior skills preserved`, `RL > matched control`, and `Objective factor isolated` on accuracy; row 12 is marked `Unclear` because accuracy contrasts crossed zero even though completion length shifted cleanly). Green marks a passed check, red marks a failed check, yellow marks an inconclusive interval or diagnostic run, and grey dashes mark downstream checks intentionally skipped. Infrastructure checks appear at the top separately from learning results.*
 
-Let $p_x$ denote the policy's strict success probability on prompt $x$. With binary rewards and group size $K$, a group is mixed with probability
+## Scope and next experiments
 
-```math
-q_K(p_x) = 1 - p_x^K - (1 - p_x)^K.
-```
+Several boundaries limit how far these results carry. Our main two-tool runs used one 0.6B instruction model, rank-4 query/value LoRA, a two-step calculator grammar, and binary exact-match rewards. Larger models, full fine-tuning, longer heterogeneous tool chains, and partial or shaped rewards remain untested.
 
-Across a rollout budget of $B$ prompt groups, the expected number of informative groups is $B\,\mathbb{E}_x[q_K(p_x)]$. Three levers control that quantity simultaneously:
+Statistically, three- and five-seed intervals show seed variance plainly, yet the earlier 10-step pilot from step 100 and the later 20-step studies from steps 25 and 50 varied starting checkpoint, prompt pool, seed count, and budget together. Our retention check likewise tested raw Python repair, single-tool calls, and exact formatting rather than general language or safety benchmarks. Finally, `pass@1` and `pass@4` measure short-budget performance rather than large-$k$ capability expansion, and we have not yet run a matched on-policy distillation baseline.
 
-- supervision or distillation shifts $p_x$;
-- group size $K$ raises $q_K(p_x)$ at fixed $p_x$;
-- total rollout budget $B$ governs how often rare mixed groups are encountered.
+Five follow-up experiments would settle those open questions cleanly:
 
-Step 25 illustrates that coupling directly: 5 probe steps observed zero mixed groups, yet 20 training steps encountered enough rare wins for all five seeds to gain `+6.250 pp` on average. What looks like a sharp checkpoint threshold under a tiny probe is really an operating point in the joint space of $(p_x, K, B)$.
+1. Run SFT steps `0, 25, 50, 75, 100` under one shared 20-step RL protocol and fresh prompt stream to separate a smooth sample-efficiency curve from a sharp threshold.
+2. Compare single-turn SFT, multi-turn trajectory SFT, step-wise on-policy distillation, sparse RLVR, and hybrid distillation plus RLVR under matched token and rollout budgets, tracking mixed-group rate, accuracy, and retention.
+3. Evaluate SFT and RL-trained checkpoints at much larger $k$ (`pass@k`) to test whether RL discovers novel trajectories or sharpens existing probability mass.
+4. Cross group size $G$ with dynamic resampling of zero-variance prompts (tracking gain per generated token), and run a higher-power GRPO vs. Dr. GRPO factorial at matched gradient scale to separate the two normalization main effects and report completion length per cell.
+5. Extend tool chains and perturb returned tool outputs, using hidden and metamorphic tests to verify the policy genuinely conditions on returned observations rather than memorized surface patterns.
 
-### Replay acts as a behavioral constraint
+Whether a small model gains from RLVR depends jointly on four measurable conditions: whether multi-turn solutions lie inside the policy's support, how often the rollout budget produces mixed groups, whether earlier skills survive updates without forgetting, and whether held-out gains beat a matched `lr=0` control. Checking those four pieces separately turned a string of zero rewards, regressions, and noisy pilots into a repeatable training recipe.
 
-The supervised handoff solves a constrained optimization problem:
+### Reproducibility
 
-```math
-\max_\theta R_{\text{two-tool}}(\theta)
-\quad\text{subject to}\quad
-R_j(\theta) \ge R_j(\theta_0) - \delta_j
-\quad\text{for each retained skill }j.
-```
-
-Trajectory-only SFT maximized the target while violating the retention constraints in every seed, and equal-family replay failed the `-5`-point audit margin because empirical forgetting was uneven across tasks. Canonical-biased replay placed extra weight on the active constraints, preserving prior skills while keeping the two-tool gain (`+68.750 pp`).
-
-### Matched controls, objective weighting, and the feedback spectrum
-
-Section 3's reversal (`+12.5, +10.0, +5.0` online vs. `-4.167 pp` held-out) shows why online training reward measures rollout-stream adaptation rather than out-of-sample policy improvement; pairing learned updates against `lr=0` continuations on identical streams isolates genuine learning. Similarly, Section 9 shows how estimator normalizers reweight gradients even at fixed reward: dividing by within-group standard deviation upweights low-variance prompts, and dividing by realized response length alters per-token scale as completions grow or shrink. All four arms learned robustly, while removing both normalizers cut response length by `5.30` tokens at identical `pass@4`.
-
-Looking ahead, our findings position off-policy SFT, on-policy distillation, and sparse RL along one spectrum of state coverage and feedback density:
-
-- **Off-policy trajectory SFT** installs missing behaviors efficiently once demonstrations cover the real environment transitions.
-- **On-policy distillation** supplies dense teacher feedback directly on student-generated states, shrinking train-inference mismatch even when terminal successes remain rare.
-- **Verifier-guided RL** optimizes terminal correctness directly without constraining reasoning style to a teacher's wording once mixed groups appear.
-- **Hybrid pipelines** can pair dense teacher guidance for early state coverage with sparse terminal RL once valid trajectories are reachable.
-
-## Connection to prior literature
-
-Framing SFT and RL through policy occupancy reconciles the apparent split between cold-start pipelines and RL-zero results. [DeepSeek-R1](https://arxiv.org/abs/2501.12948) demonstrates that a sufficiently capable base model can expose working reasoning paths under large-scale RL without prior SFT, while the full R1 recipe still combines cold-start supervision with staged training. Our competence map captures the same dependency at 0.6B scale: supervision earns its place by shifting valid trajectories into the rollout budget.
-
-[Understanding R1-Zero-Like Training](https://arxiv.org/abs/2503.20783) emphasizes base-policy competence and identifies a response-length bias induced by GRPO's per-group dispersion and response-length normalizers. Our 2x2 factorial separates those effects empirically: every arm beat its matched `lr=0` control on held-out reward, while removing both normalizers shortened completions at unchanged `pass@4` even while reward differences remained unresolved.
-
-[Does RL Really Incentivize Reasoning Capacity Beyond the Base Model?](https://arxiv.org/abs/2504.13837) uses large-$k$ evaluation to ask whether RL discovers new reasoning modes or concentrates probability onto modes the base policy already visits. Our experiments establish higher `pass@1` under $K=4$, which measures probability concentration rather than support expansion; large-$k$ sampling is the direct follow-up.
-
-On multi-turn state coverage, [Generalized Knowledge Distillation](https://arxiv.org/abs/2306.13649) trains on student rollouts to close the train-inference gap, [Step-wise On-policy Distillation for Small Language Model Agents](https://arxiv.org/abs/2605.07725) shows how an early tool error shifts subsequent observations off distribution, and [Self-Supervised On-Policy Distillation](https://arxiv.org/abs/2605.17497) turns correct-vs-wrong contrasts inside a mixed group into dense state-local supervision.
-
-Finally, [REINFORCE leave-one-out](https://arxiv.org/abs/2402.14740) and the [group-standard-deviation identity](https://arxiv.org/abs/2607.00152) ground our factorial arms: at $K=4$, RLOO rescales centered advantages by a constant $4/3$, whereas standard-deviation normalization changes the relative weight of prompts based on sampled reward variance.
-
-## Systems corrections that changed what we measured
-
-Two engineering fixes directly altered the measurement rather than just throughput:
-
-1. **Streaming backward across rollout stages:** Retaining all 12 computation graphs simultaneously overflowed the L4's `21.62 GB` VRAM. Streaming backward released each stage graph immediately after accumulating its gradient into the same optimizer step, lowering peak memory to `4.49 GB` on the sanity run and `4.74-4.78 GB` on final runs while preserving exact gradient equivalence.
-2. **Evaluator and control invariants:** Fixing EOS termination before reporting structured-output accuracy, applying the intended visible tests for code semantics, and introducing matched `lr=0` controls once pre/post checks proved ambiguous all changed what outcomes were valid to report.
-
-In small-scale RL studies, memory layout, resume fidelity, and evaluator rules are part of the estimator itself.
-
-## Scope and limitations
-
-- **Narrow transfer axes:** All results rest on one 0.6B instruction model, Q/V LoRA, a two-step calculator grammar, and binary terminal reward. Larger scales, full-parameter updates, deeper tool horizons, heterogeneous tools, and graded rewards remain open.
-- **Small-sample resolution:** Paired 3- and 5-seed intervals expose seed variability honestly, yet the early 10-step study and later 20-step studies changed checkpoint, prompt block, seed count, and budget together. A single common grid is needed to estimate the competence-by-budget interaction cleanly, and higher seed counts are needed to rank small reward gaps between objective variants.
-- **Retention and large-$k$ breadth:** Our retention suite tests canonical code repair, single-tool calculator calls, and exact formatting rather than general language or safety benchmarks. Likewise, `pass@1` and `pass@4` measure short-budget concentration; large-$k$ evaluation is needed to test support expansion.
-- **Missing on-policy distillation arm:** We compared off-policy trajectory SFT and sparse RL directly; adding step-wise on-policy distillation under matched token and compute budgets will test whether dense student-state supervision reaches the informative band faster and whether terminal RL still adds value afterward.
-
-## Next experiments
-
-1. **Common-grid competence-by-budget sweep:** Run SFT steps `0, 25, 50, 75, 100` under one identical 20-step RL protocol and fresh prompt stream to distinguish a smooth sample-efficiency curve from a sharp regime shift.
-2. **Matched supervision-occupancy comparison:** Compare presentation-only SFT, observation-conditioned off-policy SFT, step-wise on-policy distillation, sparse RL, and hybrid distillation + RL under matched token and rollout budgets, tracking state coverage, mixed-group rate, terminal reward, and retention.
-3. **Large-$k$ support evaluation:** Sample source and RL-trained policies at large $k$ to check whether RL uncovers novel successful trajectories or concentrates existing probability mass.
-4. **Group-informativeness interventions:** Cross group size $K$ with prompt filtering or dynamic resampling, measuring zero-variance group rate and reward gain per generated token.
-5. **Higher-power objective factorial:** Fix source checkpoints, prompt streams, rollout budget, and effective gradient scale across more seeds to separate the two normalization main effects and their interaction, tracking completion length as a mediated behavioral outcome.
-6. **Deeper multi-turn environments:** Extend tool chains and perturb returned tool observations, using hidden and metamorphic checks to verify the policy genuinely conditions on returned state.
-
-Taken together, the study shows that whether a small model learns from RL is determined jointly by four measurable quantities: whether valid trajectories lie inside its state-conditioned support, how often the rollout budget produces mixed groups, whether retention constraints hold across updates, and whether held-out gains clear a matched no-learning control.
+Every main experiment ran inside Minilab using native model import (`scripts/import_hf.py` for Qwen3-0.6B), cold-start SFT (`scripts/sft.py --dataset structured_output --structured-curriculum ...` across `basic`, `hard`, `chain_weighted`, `two_tool`, `replay_balanced`, and `canonical_replay`), and multi-turn RLVR (`scripts/grpo.py --algorithm agentic_trajectory --task calculator_trajectory`, crossing `--agentic-advantage-estimator` and `--agentic-loss-normalizer` in the GRPO vs. Dr. GRPO study). Per-step RL runs log reward statistics, mixed-group rates, per-turn component accuracies, per-turn advantage magnitudes, completion lengths, latencies, and token throughput to `online_rl_metrics.jsonl`, write sampled rollouts to `trajectories.jsonl` when `--rl-trace-samples > 0`, and record wall time and peak CUDA memory (`max_memory_allocated_gb`, `max_memory_reserved_gb`) in `run_metrics.json`. All reported results use the corrected EOS-termination and visible-test evaluation rules.
