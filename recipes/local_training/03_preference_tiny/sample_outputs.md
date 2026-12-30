@@ -2,21 +2,24 @@
 
 ```text
 Estimated VRAM (rough planning estimate)
-  ...
-Trainable: checkpoints/local_training/sft/step_500 (gpt, 7,512,832 params)
-Frozen reference: checkpoints/local_training/sft/step_500
+- model: gpt-10m (gpt, 7,343,360 params)
+...
+Fits 8.0 GB budget: yes
+Note: estimator output is approximate; use actual peak memory after a run for published tables.
+
+Trainable: checkpoints/local_training/sft/step_500 (gpt, 7,343,360 params)
+Frozen reference: /path/to/minilab/checkpoints/local_training/sft/step_500
 hh: 1000 examples for dpo
-  step 50 loss=...
-  ...
   saved checkpoints/local_training/preference_dpo/step_300
-  wrote checkpoints/local_training/preference_dpo/step_300/run_metrics.json
+Training: 100%|██████████| 300/300 [..., loss=..., lr=...]
+
+  run metrics: duration=...s
+  peak CUDA memory: allocated=... GB reserved=... GB
+  wrote checkpoints/local_training/preference_dpo/run_metrics.json
 
 --- After DPO ---
   Q: What makes a good friend?
   A: ...
 ```
 
-For the reference-free algorithms (SimPO, ORPO, CPO, RePO) the
-`Frozen reference` line is absent, because the trainer never loads a
-second copy of the policy, and the save directory is named after the
-algorithm rather than carrying the `preference_dpo` suffix.
+Reference-free algorithms (`simpo`, `orpo`, `cpo`, `repo`) omit the `Frozen reference:` line and save under `checkpoints/local_training/preference_<algorithm>/step_<MAX_STEPS>`. For `kto`, the dataset line reads `2000 examples for kto`.

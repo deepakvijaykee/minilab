@@ -1,30 +1,7 @@
 # Expected signals
 
-The output checkpoint lives at
-`checkpoints/imported/<model>-<algorithm>/step_<MAX_STEPS>`, which
-under defaults resolves to
-`checkpoints/imported/smollm2-135m-simpo/step_50`. The
-`run_metrics.json` file is written alongside.
+Checkpoints write to `checkpoints/imported/<model>-<algorithm>/step_<MAX_STEPS>/` (default `checkpoints/imported/smollm2-135m-simpo/step_50`), with `run_metrics.json` saved both inside the step folder and at its parent save root. Reference-anchored methods (`dpo`, `ipo`, `kto`) also write `ref_path.txt`.
 
-For `dpo`, `ipo`, or `kto`, the script prints an additional
-`Frozen reference:` line at startup, and the resident model weights
-roughly double: a second frozen copy of the model is held alongside the
-trainable policy. The reference is scored under a no-gradient pass, so
-the added cost is weights rather than backprop activations. On a 135M
-base that second copy is the difference between fitting on 8GB of VRAM
-and not, which is the whole reason SimPO is the default here.
+Switching from `simpo` to `dpo`, `ipo`, or `kto` loads a frozen copy of `SFT_CHECKPOINT` under `torch.no_grad()` and prints `Frozen reference:` at startup. Resident model weights roughly double (without doubling backprop activations), so consult `peak CUDA memory` in `run_metrics.json` before raising `BATCH_SIZE` or moving to `smollm2-360m`.
 
-Fifty steps over 200 pairs is below what would be needed to shift
-preference behavior in any quantitatively meaningful way on a 135M
-base. The margin will move on most pairs, but the policy barely moves
-from the SFT checkpoint. What this run verifies is therefore not a
-preference result but three structural properties: that the loss path
-is finite and stable, that the optimizer state allocates correctly, and
-that the native preference trainers accept imported weights without
-ad-hoc modification.
-
-A SimPO loss that climbs steadily rather than descending almost
-always points back to recipe 03: the SFT checkpoint at `step_100` is
-too undertrained to provide a useful starting distribution. The fix
-is to rerun recipe 03 with more steps before retrying preference
-tuning here.
+Fifty steps at `BATCH_SIZE=1` over 200 pairs verifies finite loss, clean optimizer allocation, and checkpoint compatibility on imported weights while keeping the policy close to SFT. For measurable preference shifts, train SFT longer in stage 03 and scale up `MAX_STEPS` and `MAX_EXAMPLES` here. If SimPO loss climbs steadily or samples collapse into repetition, lower `LR` or train the stage 03 SFT checkpoint further before retrying.

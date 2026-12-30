@@ -1,26 +1,7 @@
 # Expected signals
 
-The script prints three lines, and reading them in order gives a clean
-sanity check that the tokenizer behaves correctly.
+Stage 00 writes `checkpoints/local_training/tokenizer.json` (or your `TOKENIZER` path) and prints three diagnostic lines that confirm the corpus, vocabulary saturation, and encode/decode integrity:
 
-The first line reads `Corpus: <N> chars from <N> TinyStories rows` and
-confirms that the dataset loaded. An empty corpus almost always
-means the Hugging Face datasets cache failed to populate, usually because
-of a network problem or a stale lock file under `.cache/huggingface/`.
-
-The second line reads `Saved <path> (vocab=<N>)` and reports the trained
-vocabulary size. BPE can settle slightly below the requested size when the
-corpus runs out of distinct frequent pairs to merge. A
-4k vocabulary on 5000 TinyStories rows usually saturates close to the
-request. A 16k vocabulary on the same corpus generally will not, because
-there are simply not enough merge candidates in such a small slice of
-text. If you need the full 16k, the fix is more rows, not a different
-setting: the realized size just reflects how much distinct structure the
-corpus actually contains.
-
-The third line reads `"Once upon a time there was a little girl named
-Lily." -> <N> tokens, roundtrip OK`. This is the encode and decode
-consistency check on a fixed sample sentence. WordPiece prints
-`decodes as "..."` instead of `roundtrip OK` because its detokenizer is
-not a strict inverse of the encoder by construction, so an exact
-round-trip is not something the scheme promises in the first place.
+- `Corpus: <N> chars from <N> TinyStories rows` verifies that the dataset slice loaded cleanly. An empty corpus almost always means a failed Hugging Face download or a stale lock file under `.cache/huggingface/`.
+- `Saved <path> (vocab=<N>)` reports the realized vocabulary size. With `VOCAB_SIZE=4096` on 5,000 TinyStories rows, BPE normally reaches 4,096 cleanly. On larger targets over the same small slice, BPE stops once no pair occurs more than once; raise `NUM_TEXTS` if you want the full target vocabulary.
+- `"Once upon a time there was a little girl named Lily." -> <N> tokens, roundtrip OK` checks that decoding recovers the exact input string and raises a `RuntimeError` if it fails. The one expected exception is `TOKENIZER_TYPE=wordpiece`, which splits on whitespace and cannot invert arbitrary spacing; it prints `decodes as "..."` instead of `roundtrip OK`.

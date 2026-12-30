@@ -1,23 +1,14 @@
 # 00 Inspect HF model
 
-This recipe prints the config, parameter count, and tokenizer metadata
-for a curated Hugging Face preset without running the model. It is the
-cheapest way to check that a preset alias resolves and that its tokenizer
-and architecture line up with what the import path expects, all of which
-is far cheaper to catch now than after a multi-gigabyte download.
+Stage 00 prints preset metadata, Hugging Face `config.json` fields, and tokenizer details through `scripts/hf_inspect.py` before you commit to downloading multi-hundred-megabyte weights or mapping layers.
 
 ```bash
 bash recipes/hf_to_native/00_inspect/run.sh
 ```
 
-The default model is `smollm2-135m`. Any curated preset can be
-substituted by setting `MODEL=`:
+Defaults are `MODEL=smollm2-135m` and `LOAD=0`. With `LOAD=0`, the script reads only config and tokenizer metadata, letting you verify `model_type`, `vocab_size`, `tie_word_embeddings`, and special tokens cheaply. Override `MODEL=` with any curated alias or raw Hugging Face repo ID, and set `LOAD=1` to instantiate the weights and measure exact parameter count and resident parameter+buffer memory:
 
 ```bash
 MODEL=qwen3-0.6b bash recipes/hf_to_native/00_inspect/run.sh
+MODEL=smollm2-135m LOAD=1 bash recipes/hf_to_native/00_inspect/run.sh
 ```
-
-Setting `LOAD=1` loads the weights into memory and reports the actual
-parameter-memory footprint instead of just the announced parameter
-count. Without it the script reads `config.json` alone, which already
-tells you whether the preset and its tokenizer resolve.

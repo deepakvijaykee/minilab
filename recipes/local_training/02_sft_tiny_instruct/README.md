@@ -1,28 +1,19 @@
 # 02 SFT tiny instruct
 
-This recipe runs supervised fine-tuning on Alpaca, starting from the
-pretrained checkpoint produced by recipe 01. The point of SFT at this
-scale is not to teach the model new facts, which it has nowhere near
-the capacity to absorb, but to shift the head's output distribution
-toward an instruction-following template so that the downstream
-preference and RLVR stages have a sensible starting policy.
+Supervised fine-tuning bridges raw next-token continuation and downstream alignment. Using `scripts/sft.py`, this stage adapts the pretrained checkpoint from stage 01 on Alpaca instruction-response pairs so stages 03 (preference optimization) and 04 (online RLVR) start from a policy that answers prompts instead of continuing bedtime stories.
 
 ```bash
 bash recipes/local_training/02_sft_tiny_instruct/run.sh
 ```
 
-By default the recipe loads `checkpoints/local_training/lm/step_1000`
-and trains for 500 steps with `batch_size=4`, `lr=1e-4`, over 2000
-Alpaca rows. The output checkpoint is written to
-`checkpoints/local_training/sft`.
+## How response-masked SFT behaves at small scale
 
-The SFT trainer masks loss on prompt tokens and supervises only the
-response tokens, so the base language model's text habits carry over
-unchanged while the answer template is the only thing being relearned.
-With a thousand-step base, 500 steps of SFT, and 2000 Alpaca rows, the
-model begins producing answer-shaped continuations rather than the
-TinyStories drift the base alone would emit. Genuine instruction quality
-is a separate axis that needs a stronger base. What moves at this scale
-is the shape of the answer, not its content, and that ordering, format
-before content, is the most instructive thing this stage shows about the
-alignment stack.
+`SFTDataset` sets prompt target tokens to `-100`, focusing cross-entropy strictly on assistant response tokens while updating all weights. On a 7.3M TinyStories base, this cleanly separates two learning rates inside the model: response scaffolding (Q&A framing, opening style, concise endings) lives in a relatively low-dimensional token-frequency shift and adapts within a few hundred steps, whereas factual world knowledge requires pretraining scale and data the tiny base never saw. Establishing that response template is still essential—both preference margins and verifier-guided rollouts rely on the policy emitting answer-shaped continuations.
+
+Defaults load `BASE_CHECKPOINT=checkpoints/local_training/lm/step_1000` and train for 500 steps on 2,000 Alpaca examples (`BATCH_SIZE=4`, `SEQ_LEN=512`, `LR=1e-4`, `WARMUP_STEPS=50`), saving to `checkpoints/local_training/sft/step_500`. See `config.yaml` for all overrides.
+
+If you scaled up `PRESET` or `MAX_STEPS` in stage 01, pass the matching checkpoint (and `PRESET` so `estimate_vram.py` sizes the larger model accurately):
+
+```bash
+PRESET=gpt-25m BASE_CHECKPOINT=checkpoints/local_training/lm/step_3000 bash recipes/local_training/02_sft_tiny_instruct/run.sh
+```

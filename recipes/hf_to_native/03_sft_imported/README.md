@@ -1,35 +1,26 @@
 # 03 SFT imported model
 
-This recipe runs native Minilab SFT on a checkpoint imported with
-recipe 02. It uses the same `scripts/sft.py` as the local-training
-recipes, with only the input checkpoint and the learning rate
-differing. Because SFT runs through the native code path rather than
-the Hugging Face trainer, the imported baseline can be compared directly
-with a from-scratch checkpoint under matched alignment code, which is
-the motivation for the import path in the first place.
+Stage 03 runs Minilab's native SFT trainer (`scripts/sft.py`) on a checkpoint converted in stage 02, letting you compare supervised fine-tuning on a real pretrained baseline directly against `recipes/local_training/02_sft_tiny_instruct/` under identical code.
 
 ```bash
 bash recipes/hf_to_native/03_sft_imported/run.sh
 ```
 
-The defaults are `MODEL=smollm2-135m`,
-`CHECKPOINT=checkpoints/imported/smollm2-135m`, `--max-steps 100`,
-`--batch-size 1`, `--lr 2e-5`, and `--max-examples 500`. Output is
-written to `checkpoints/imported/smollm2-135m-sft`.
+## Defaults and learning-rate scaling
 
-The learning rate, 2e-5, is much lower than the 1e-4 used by the
-from-scratch SFT recipe. The reason is that the imported model
-already has competent representations, and a rate set for a model
-starting from a partially-trained TinyStories base would damage those
-representations rather than refine them. SFT on a pretrained baseline
-is structurally a fine-tuning problem, and the conservative learning
-rate reflects that.
+Defaults load `IMPORT_DIR=checkpoints/imported/${MODEL}` (`MODEL=smollm2-135m`, providing both `CHECKPOINT` and `TOKENIZER`) and train for 100 steps on 500 Alpaca examples (`BATCH_SIZE=1`, `SEQ_LEN=512`, `LR=2e-5`, `WARMUP_STEPS=10`), saving to `checkpoints/imported/${MODEL}-sft/step_<MAX_STEPS>`. See `config.yaml` for all overrides.
+
+Notice that `LR=2e-5` is five times smaller than the `1e-4` used in from-scratch SFT: an imported model already carries rich general-text representations that degrade rapidly under large gradient steps. To scale up to SmolLM2-360M or train longer:
 
 ```bash
 MODEL=smollm2-360m MAX_STEPS=200 bash recipes/hf_to_native/03_sft_imported/run.sh
 ```
 
-Native Q/V LoRA can be enabled directly on any compatible imported checkpoint:
+If you change `MAX_STEPS`, pass the resulting `step_<MAX_STEPS>` path as `SFT_CHECKPOINT` in stage 04.
+
+## Native Q/V LoRA and structured-output curricula
+
+For parameter-efficient adaptation on larger sub-1B models such as Qwen3-0.6B, attach native Q/V LoRA adapters directly through `scripts/sft.py`:
 
 ```bash
 python scripts/sft.py \
@@ -41,14 +32,6 @@ python scripts/sft.py \
   --max-steps 100
 ```
 
-Only adapter parameters are optimizer-owned. Resume restores the saved adapter
-structure, so `--lora-rank` and `--lora-alpha` are checkpoint-creation options
-and must not be repeated with `--resume-from`.
+Only LoRA adapter weights are passed to the optimizer. Because `--resume-from` restores the saved adapter layout from the checkpoint automatically, `--lora-rank` and `--lora-alpha` are creation-time flags and must not be repeated when resuming.
 
-An imported instruction tokenizer serializes the whole supervised
-conversation through its saved chat template, masking the prompt prefix
-from the loss and labeling the assistant response down to its turn
-terminator. For the deterministic exact-envelope curriculum, pass
-`--dataset structured_output`. Where open-ended Alpaca loading would
-truncate a long example, that curriculum drops it instead of teaching a
-broken envelope.
+Imported instruction tokenizers serialize supervised examples with their saved chat template, masking prompt tokens from the loss and supervising assistant tokens down to the turn terminator. For deterministic exact-envelope training ahead of online RL, pass `--dataset structured_output` (with `--structured-curriculum` selecting `basic`, `hard`, `chain_weighted`, `two_tool`, `replay_balanced`, or `canonical_replay`). Unlike Alpaca loading, that curriculum drops any example that would truncate so the model never learns a broken closing envelope.

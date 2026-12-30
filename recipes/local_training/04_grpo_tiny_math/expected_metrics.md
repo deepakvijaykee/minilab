@@ -1,38 +1,19 @@
 # Expected signals
 
-Policy loss oscillates rather than descending smoothly, because GRPO's
-advantage is group-relative: it is the within-group z-score of the
-verifier rewards. With `num_generations=2`, the advantage collapses to
-zero whenever both rollouts in the group get the same verifier
-score, which at this scale happens on most prompts. The non-trivial
-loss steps are the prompts where the two rollouts genuinely disagreed,
-and those are the only steps where the policy learns anything from the
-verifier signal.
+## Saved files
 
-`Frozen reference:` prints at startup for every algorithm except DAPO.
-DAPO removes the KL penalty entirely, and with it the reference model,
-and relies on asymmetric `clip_ratio_low` and `clip_ratio_high` to
-keep policy updates near the rollout distribution. RLOO sits between
-the two: it drops the clip entirely and uses an unclipped REINFORCE
-estimator with an unbiased leave-one-out baseline.
+`checkpoints/local_training/<algorithm>/` writes three sets of artifacts:
 
-The eval block at the end of the run prints up to five
-`Q/A/(predicted, expected, OK|WRONG)` lines and then a summary line of
-the form `GSM8K test subset (50 of full split) accuracy: <correct>/<total>
-= <pct>%`. Setting `EVAL_EXAMPLES=0` drops the subset annotation and
-evaluates on the full split, which is slower but more representative.
+- `step_<MAX_STEPS>/`: weights, config, `trainer_state.pt`, `run_meta.json`, `run_metrics.json`, plus `ref_path.txt` for reference-using algorithms and `value_head.pt` for `ppo`.
+- `run_metrics.json`: wall time, throughput, and CUDA peak memory.
+- `online_rl_metrics.jsonl`: per-step RL telemetry (`reward_mean`, `reward_std_mean`, `mixed_group_rate`, `all_zero_group_rate`, `kl_mean`, `clip_fraction`, and per-component rewards).
 
-Single-digit accuracy after a hundred steps with two generations per
-prompt is what the rollout budget predicts. The group-relative signal
-only exists on prompts where the two rollouts disagree, and the way to
-increase it is to lift `NUM_GENERATIONS` to four or eight rather than to
-take more steps at group size two. Each step
-becomes more expensive, but each step also carries far more gradient
-information per unit of compute.
+## Reading RL telemetry and held-out accuracy
 
-A clean zero across seeds means the SFT base is never producing an
-answer the verifier can parse. GRPO is non-bootstrapping in that
-situation: the reward is zero on every rollout, the advantage is
-zero, the gradient is zero, and the policy drifts only under
-whatever KL the schedule imposes. The fix lives upstream, in recipe
-02. Train SFT longer before tuning anything inside this recipe.
+At startup, reference-using algorithms (`ppo`, `grpo`, `drgrpo`, `gspo`, `rloo`) print both `Trainable:` and `Frozen reference:`, while reference-free methods (`dapo`) omit `Frozen reference:`. Unlike supervised cross-entropy, RL policy loss fluctuates around zero even during healthy learning; read `reward_mean`, `mixed_group_rate`, and `kl_mean` in `online_rl_metrics.jsonl` to judge whether updates carry signal.
+
+At the end of training, `scripts/grpo.py` runs greedy decoding (`temperature=0`) on `EVAL_EXAMPLES` held-out GSM8K problems, prints up to five examples, and summarizes `gsm8k subset (50) accuracy: <correct>/<total> = <pct>%`. Set `EVAL_EXAMPLES=0` to evaluate the full GSM8K test split (`gsm8k accuracy: ...`).
+
+On a 7.3M TinyStories base with 100 steps and `NUM_GENERATIONS=2`, expect low single-digit accuracy or `0.0%`. This default run verifies the rollout, verifier, and update loop; measurable GSM8K accuracy improvements require a stronger starting checkpoint and larger groups (`NUM_GENERATIONS=4` or `8`).
+
+Because `minilab/tasks/gsm8k.py` strictly requires the `#### <number>` delimiter and never falls back to matching the last number in free text, a starting checkpoint that never emits `#### <number>` gets reward 0 on every rollout. In `online_rl_metrics.jsonl`, that shows up immediately as `all_zero_group_rate=1.0` and `mixed_group_rate=0.0`, leaving only the KL penalty active. When that happens, inspect the printed completions and train SFT longer (or move to an imported pretrained checkpoint under `recipes/hf_to_native/`) so the initial policy visits parseable answers occasionally before launching RL. (For a full controlled study of this exact support-before-RL boundary at 0.6B scale, see [`research/README.md`](../../../research/README.md).)

@@ -1,120 +1,72 @@
 # Hugging Face to native recipes
 
-These recipes bring curated sub-1B Hugging Face causal language models
-through the same Minilab trainers as the local-training recipes, so the
-alignment behavior of a real pretrained baseline can be observed under
-the same code path as the tiny from-scratch experiments. This is not a
-general Hugging Face loader: its one purpose is the comparison between
-local pretrains and curated baselines under identical alignment code.
+Tiny from-scratch models in [`recipes/local_training/`](../local_training/README.md) make every stage of the pipeline transparent, yet many alignment questions—especially preference shifts and sparse-reward RLVR—require a base model that already carries broad language and reasoning priors. This track brings curated sub-1B Hugging Face checkpoints into Minilab's native `GPT` format so you can run the exact same SFT, preference, and RLVR trainers on real pretrained weights and compare both tracks cleanly.
 
-Install the optional dependencies:
+Install the dataset and Hugging Face extras first:
 
 ```bash
 python -m pip install -e ".[data,hf]"
 ```
 
-If none of `HF_HOME`, `HUGGINGFACE_HUB_CACHE`, or `TRANSFORMERS_CACHE`
-is set, the HF scripts cache into `.cache/huggingface/` under the repo
-so downloads stay inside the workspace. That default exists mostly so
-the experiments are reproducible without polluting a shared system
-cache.
+When `HF_HOME`, `HUGGINGFACE_HUB_CACHE`, and `TRANSFORMERS_CACHE` are unset, the scripts cache downloads under `.cache/huggingface/` inside the repository so experiments remain self-contained.
 
-## Curated models
+## Curated presets
 
-| Alias | Hugging Face repo | Size | Role |
-| --- | --- | ---: | --- |
-| `smollm2-135m` | `HuggingFaceTB/SmolLM2-135M` | 135M | smallest pretrained baseline |
-| `smollm2-135m-instruct` | `HuggingFaceTB/SmolLM2-135M-Instruct` | 135M | tiny instruct baseline |
-| `gemma3-270m` | `google/gemma-3-270m` | 270M | small modern pretrained baseline |
-| `gemma3-270m-it` | `google/gemma-3-270m-it` | 270M | small modern instruct baseline |
-| `smollm2-360m` | `HuggingFaceTB/SmolLM2-360M` | 360M | lightweight pretrained baseline |
-| `smollm2-360m-instruct` | `HuggingFaceTB/SmolLM2-360M-Instruct` | 360M | lightweight instruct baseline |
-| `qwen3-0.6b` | `Qwen/Qwen3-0.6B` | 0.6B | main modern sub-1B baseline |
-| `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` | 0.6B | main modern sub-1B pretrained baseline |
+Every script accepts either a preset alias below or a raw Hugging Face repository ID (`python scripts/hf_inspect.py --list-presets` prints the same table):
 
-## Commands
+| Alias | Hugging Face repo | Size | Default dtype | Role |
+|---|---|---:|---|---|
+| `smollm2-135m` | `HuggingFaceTB/SmolLM2-135M` | 135M | `float16` | smallest pretrained baseline |
+| `smollm2-135m-instruct` | `HuggingFaceTB/SmolLM2-135M-Instruct` | 135M | `float16` | tiny instruct baseline |
+| `gemma3-270m` | `google/gemma-3-270m` | 270M | `bfloat16` | small modern pretrained baseline |
+| `gemma3-270m-it` | `google/gemma-3-270m-it` | 270M | `bfloat16` | small modern instruct baseline |
+| `smollm2-360m` | `HuggingFaceTB/SmolLM2-360M` | 360M | `float16` | lightweight pretrained baseline |
+| `smollm2-360m-instruct` | `HuggingFaceTB/SmolLM2-360M-Instruct` | 360M | `float16` | lightweight instruct baseline |
+| `qwen3-0.6b` | `Qwen/Qwen3-0.6B` | 0.6B | `bfloat16` | main sub-1B instruct baseline |
+| `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` | 0.6B | `bfloat16` | main sub-1B pretrained baseline |
 
-Inspect a preset without loading weights:
+## Workflow and sequential chaining
+
+Run the stages from the repository root:
 
 ```bash
-python scripts/hf_inspect.py --model smollm2-135m
-```
+# Preflight checks in Transformers' own runtime
+bash recipes/hf_to_native/00_inspect/run.sh
+bash recipes/hf_to_native/01_generate/run.sh
 
-Load weights and measure parameter memory:
-
-```bash
-python scripts/hf_inspect.py --model smollm2-135m --load
-```
-
-Generate text:
-
-```bash
-python scripts/hf_generate.py \
-  --model smollm2-135m-instruct \
-  --prompt "Explain gravity in one paragraph." \
-  --device cuda
-```
-
-Import a compatible HF model to the native Minilab format:
-
-```bash
+# Convert to native GPT format, then run native post-training
 bash recipes/hf_to_native/02_import/run.sh
-```
-
-Then run native training recipes on the imported checkpoint:
-
-```bash
 bash recipes/hf_to_native/03_sft_imported/run.sh
 bash recipes/hf_to_native/04_preference_imported/run.sh
 bash recipes/hf_to_native/05_grpo_imported/run.sh
 ```
 
-List curated presets:
+Unlike `recipes/local_training/` (where preference tuning and GRPO both branch from SFT), these recipes chain sequentially by default: `02_import -> 03_sft_imported -> 04_preference_imported (SimPO) -> 05_grpo_imported`. If you change `MAX_STEPS` or `ALGORITHM` earlier—or want stage 05 to start directly from SFT—pass `SFT_CHECKPOINT=...` to stage 04 or `POLICY_CHECKPOINT=...` to stage 05.
+
+You can also invoke the inspection and generation CLIs directly:
 
 ```bash
-python scripts/hf_inspect.py --list-presets
+python scripts/hf_inspect.py --model smollm2-135m
+python scripts/hf_inspect.py --model smollm2-135m --load
+python scripts/hf_generate.py --model smollm2-135m-instruct --prompt "Explain gravity in one paragraph." --device cuda
 ```
 
-## Scope
+## Import compatibility
 
-The import step maps Hugging Face weights into Minilab's native GPT
-format so that the resulting checkpoint loads through the same code
-path as a from-scratch checkpoint. After import, every native trainer,
-sampler, and evaluator works without modification. Llama-compatible SmolLM2
-and dense Qwen3 models import natively today. Qwen3 mapping includes its
-explicit attention head dimension and per-head Q/K normalization and is
-guarded by logit verification. Gemma3 remains inspection/generation-only until
-its native weight mapping is validated. The model-type guard is
-`_native_config` in `scripts/import_hf.py`, which is where a new family
-is added once its mapping is verified.
+Stages `00_inspect` and `01_generate` work with every preset in the table.
 
-Qwen3 requires Transformers 4.51 or newer. Import and verify it with:
+`scripts/import_hf.py` natively maps Llama-compatible SmolLM2 checkpoints and dense Qwen3 checkpoints (preserving Qwen3's explicit attention head dimension and per-head Q/K normalization, guarded by `--verify` fp32 logit checks). Qwen3 requires `transformers>=4.51`:
 
 ```bash
 MODEL=qwen3-0.6b DEVICE=cpu bash recipes/hf_to_native/02_import/run.sh
 ```
 
-Native alignment on an imported instruction model depends on one fact: the
-tokenizer carries its upstream chat template, and honoring that template
-keeps supervision aligned with the model's own turn structure. At both the
-generation and the supervised-training boundary the imported tokenizer
-applies that template, so SFT and preference losses fall only on the
-assistant response tokens, including the upstream turn terminator. Everything outside that boundary stays plain text:
-ordinary `encode()` calls and completion decoding are unaffected.
-Exact-output Qwen3 runs use non-thinking mode, so the model does not emit
-a reasoning prefix that would break a strict code or tool envelope.
-Agentic and supervised examples rebuild the full user -> assistant ->
-environment -> assistant context, while the native tokenizer keeps its
-original token-concatenation path underneath.
+Gemma 3 remains inspection/generation-only and is rejected upfront by `_native_config` in `scripts/import_hf.py` until its weight mapping is implemented and logit-verified.
 
-When a tokenizer is passed to ordinary generation, its saved EOS token
-terminates the response as well. Raw-code tasks need this: without an
-application-level closing tag, the decoder would otherwise run past a
-correct function straight into a second turn.
+## Chat templates, EOS handling, and structured-output SFT
 
-Use `scripts/sft.py --dataset structured_output` to train the exact
-raw-Python, tool-call, and final-answer contracts. That curriculum drops
-any example that would be truncated rather than teach a broken envelope.
-The gate before group-relative RL is a group with mixed rewards: until
-the verifier sees both successes and failures on the same prompt, the
-group-relative advantage is zero and RL has no gradient to follow.
+Aligning an imported instruction model relies on respecting its upstream conversation boundaries. Minilab stores the model's Hugging Face tokenizer alongside the checkpoint (`hf_tokenizer/`) and applies its saved chat template at the supervised-training and generation boundaries: SFT and preference losses land strictly on assistant response tokens through the upstream turn terminator, while ordinary `encode()` calls remain plain text. For exact-output Qwen3 runs, non-thinking mode stays enabled so the policy does not prepend reasoning prose before a strict code or JSON envelope, and multi-turn agentic examples reconstruct the full `user -> assistant -> environment -> assistant` transcript.
+
+Ordinary decoding also terminates on the tokenizer's saved EOS token. That safeguard is critical for raw-code tasks, which lack a closing XML or JSON delimiter and would otherwise run past a valid solution straight into a second turn.
+
+When preparing an imported checkpoint for strict tool-use or code RLVR, pass `--dataset structured_output` (and optionally `--structured-curriculum`) to `scripts/sft.py`. Unlike open-ended Alpaca loading, that dataset drops any sequence that would truncate so the model never trains on broken closing tags. Confirm that the resulting checkpoint yields mixed-reward rollout groups before launching online RL—the full Qwen3-0.6B study in [`research/README.md`](../../research/README.md) documents this exact handoff in detail.

@@ -2,7 +2,7 @@
 
 ```text
 == base: checkpoints/local_training/lm/step_1000 ==
-Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,512,832 params)
+Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,343,360 params)
 tinystories validation perplexity: 38.4
 Distinct-1: 0.412
 Distinct-2: 0.731
@@ -19,7 +19,4 @@ Self-BLEU-4: 0.214
 Skipping grpo: missing checkpoints/local_training/grpo/step_100
 ```
 
-The exact numbers depend on the dataset slice and the random seed, but
-the per-label block shape is stable across runs. Comparing two runs
-across the same labels rather than reading any single block in
-isolation is the way to read this output well.
+Exact figures shift with training budgets, dataset slice, and seed; compare blocks across stages to check perplexity drift, diversity narrowing, and sample coherence.
