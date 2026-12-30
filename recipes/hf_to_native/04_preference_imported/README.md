@@ -10,7 +10,7 @@ bash recipes/hf_to_native/04_preference_imported/run.sh
 
 Defaults run SimPO on 200 HH-RLHF preference pairs $(x, y_w, y_l)$ starting from `SFT_CHECKPOINT=checkpoints/imported/${MODEL}-sft/step_100` (`MODEL=smollm2-135m`) for 50 steps (`BATCH_SIZE=1`, `SEQ_LEN=512`, `LR=1e-5`, `WARMUP_STEPS=5`, `BETA=0.1`), saving to `checkpoints/imported/${MODEL}-${ALGORITHM}/step_<MAX_STEPS>`. See `config.yaml` for all overrides.
 
-Unlike `recipes/local_training/03_preference_tiny/` (which defaults to DPO on a 7.3M model), this stage defaults to reference-free `simpo` so it fits comfortably on an 8 GB GPU. At 135M+ parameters, keeping a frozen reference policy $\pi_{\mathrm{ref}}$ in GPU memory alongside fp32 weights, gradients, and AdamW states can approach 8 GB; SimPO drops $\pi_{\mathrm{ref}}$ and optimizes length-averaged log-probabilities with a target margin $\gamma$ (`--simpo-gamma`).
+Unlike `recipes/local_training/03_preference_tiny/` (which defaults to DPO on a 7.3M model), this stage defaults to reference-free `simpo` so it fits comfortably on an 8 GB GPU. At 135M+ parameters, keeping a frozen reference policy $\pi_{\mathrm{ref}}$ in GPU memory alongside fp32 weights, gradients, and AdamW states can approach 8 GB; SimPO drops $\pi_{\mathrm{ref}}$ and optimizes the length-averaged log-probability gap scaled by $\beta$ with a target margin $\gamma$ (`--simpo-gamma`).
 
 ## Switching to methods with a reference policy $\pi_{\mathrm{ref}}$
 

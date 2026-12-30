@@ -12,7 +12,7 @@ Two follow-up experiments clarified what actually drove those gains. A weaker ch
 
 ## Setup: task, model, and RLVR notation
 
-Our main task is a two-step calculator problem. Each prompt asks the model to add two integers with a calculator tool, read the returned number, call the calculator a second time to add a third integer to that intermediate result, and report the final total inside `<answer>` tags. A valid multi-turn trajectory $\tau = (x, a_1, o_1, a_2, o_2, a_3)$ alternates model actions $a_t$ and tool observations $o_t$ (prompts omit the full formatting instructions below):
+Our main task is a two-step calculator problem. Each prompt asks the model to add two integers with a calculator tool, read the returned number, call the calculator a second time to add a third integer to that intermediate result, and report the final total inside `<answer>` tags. A valid multi-turn trajectory $\tau = (x, a_1, o_1, a_2, o_2, a_3)$ alternates assistant turns $a_m$ and tool observations $o_m$ (prompts omit the full formatting instructions below):
 
 ```text
 user (x):        Use the calculator twice to compute (7 + 5) + 3...
@@ -47,7 +47,7 @@ A_i^{\mathrm{GRPO}} =
 
 Whenever all $G$ rollouts fail, or all $G$ succeed, the group has zero variance and every advantage is zero. With binary rewards, a prompt contributes a gradient only when its group is mixed (at least one `1` and at least one `0`). The fraction of mixed groups therefore measures how often a batch carries learning signal, though nonzero gradients can still overfit a small prompt stream or hurt other skills.
 
-At fixed $G = 4$, REINFORCE Leave-One-Out (RLOO) reduces to a constant multiple of the mean-centered Dr. GRPO advantage:
+With $\beta = 0$ and fixed $G = 4$, REINFORCE Leave-One-Out (RLOO) reduces to a constant multiple of the mean-centered Dr. GRPO advantage:
 
 ```math
 A_i^{\mathrm{RLOO}}
@@ -103,9 +103,10 @@ We next checked whether broader or upweighted single-turn SFT could teach harder
 | Chain-weighted single-turn SFT vs. baseline SFT | Exact chained arguments stayed `0.0%` in every seed; some earlier skills regressed | Reject dataset |
 | Seen / neighboring / fixed prompt check | Exact chained arguments stayed `0.0%` on seen training prompts, neighboring prompts, and a fixed set in every seed | Change training format |
 
-Scoring `0.0%` on seen training prompts ruled out ordinary overfitting or dataset size. In a two-tool episode, the rollout distribution factorizes across model turns and environment outputs:
+Scoring `0.0%` on seen training prompts ruled out ordinary overfitting or dataset size. In a two-tool episode, the trajectory distribution $P_\theta(\tau \mid x)$ factorizes across assistant turns and environment outputs:
 
 ```math
+P_\theta(\tau \mid x) =
 \pi_\theta(a_1 \mid x)\;P(o_1 \mid x, a_1)\;
 \pi_\theta(a_2 \mid x, a_1, o_1)\;P(o_2 \mid x, a_1, o_1, a_2)\;
 \pi_\theta(a_3 \mid x, a_1, o_1, a_2, o_2).
@@ -172,17 +173,17 @@ We then ran a fresh 20-step RL block (16 training prompts and 16 fresh held-out 
 
 At step 50, RLVR beat its matched `lr=0` control in all five seeds by `+20.3` percentage points on average, with every tracked skill preserved. The gap between step 50 and step 25 averaged `+14.1` points (95% CI `[-6.4, +34.5]`).
 
-Step 25 failed our 5-step probe with `0.0%` mixed groups, yet it still beat its `lr=0` control in all five seeds under 20 steps of rollouts (`+6.3` points on average). Elementary probability explains why. If a policy solves prompt $x$ with probability $p_x$, a group of $G$ binary rollouts has nonzero variance with probability
+Step 25 failed our 5-step probe with `0.0%` mixed groups, yet it still beat its `lr=0` control in all five seeds under 20 steps of rollouts (`+6.3` points on average). Elementary probability explains why. If a policy solves prompt $x$ with probability $p_x$, a group of $G$ independent binary rollouts has nonzero variance with probability
 
 ```math
 P(\text{mixed group} \mid x) = 1 - p_x^G - (1 - p_x)^G.
 ```
 
-Across $B$ prompt groups, the expected number of informative groups is $B\,\mathbb{E}_x\!\left[1 - p_x^G - (1 - p_x)^G\right]$. Cold-start SFT shifts $p_x$, larger group size $G$ raises the mixed-group probability at fixed $p_x$, and rollout budget $B$ governs how often rare wins show up. At step 25 ($p_x \approx 1.9\%$), 5 probe steps (`25` groups across five seeds) missed full-episode successes completely. Over 20 training steps, rare successes did appear, and because the multi-turn trainer also assigns separate binary rewards to turns 1 and 2, early updates can lift $p_x$ so later steps encounter mixed groups more often. What looked like a sharp checkpoint cliff under a short probe really depended jointly on starting accuracy, group size $G$, and rollout budget $B$. Because one step-25 seed regressed on single-tool calls, step 50 remained the first checkpoint combining strong held-out gains with full retention across all five seeds.
+Across $B$ prompt groups, the expected number of informative groups is $B\,\mathbb{E}_x\!\left[1 - p_x^G - (1 - p_x)^G\right]$. Cold-start SFT shifts $p_x$, larger group size $G$ raises the mixed-group probability at fixed $p_x$, and rollout budget $B$ governs how often rare wins show up. At step 25 (mean `pass@1` = `1.9%`), 5 probe steps (`25` groups across five seeds) missed full-episode successes completely. Over 20 training steps, rare successes did appear, and because the multi-turn trainer also assigns separate binary rewards to turns 1 and 2, early updates can lift $p_x$ so later steps encounter mixed groups more often. What looked like a sharp checkpoint cliff under a short probe really depended jointly on starting accuracy, group size $G$, and rollout budget $B$. Because one step-25 seed regressed on single-tool calls, step 50 remained the first checkpoint combining strong held-out gains with full retention across all five seeds.
 
 ![Competence map and matched RL efficacy](figures/competence_and_efficacy.png)
 
-*Figure 3. (A) Five-seed checkpoint curve across weighted-replay SFT steps `0–100`; the vertical dashed line marks step 50, the first checkpoint passing the pre-specified threshold (`frozen selector` on the plot). (B) Earlier three-seed, 10-step pilot from step 100 (`mean +5.21 pp`, 95% CI `[-6.65, +17.07]` printed to two decimals on the plot; exact lower bound `-6.650` rounds to `-6.6` at one decimal). (C) Fresh five-seed, 20-step RL block: both step 25 (`+6.3 pp`, one seed regressed) and step 50 (`+20.3 pp`, all seeds preserved) beat matched `lr=0` controls in every seed. Points are seed gains; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
+*Figure 3. (A) Five-seed checkpoint curve across weighted-replay SFT steps `0–100`; the vertical dashed line marks step 50, the first checkpoint passing the pre-specified threshold (`frozen selector` on the plot). (B) Earlier three-seed, 10-step pilot from step 100 (`mean +5.21 pp`, 95% CI `[-6.65, +17.07]` printed to two decimals on the plot; exact lower bound `-6.6497` rounds to `-6.6` at one decimal and `-6.65` at two decimals). (C) Fresh five-seed, 20-step RL block: both step 25 (`+6.3 pp`, one seed regressed) and step 50 (`+20.3 pp`, all seeds preserved) beat matched `lr=0` controls in every seed. Points are seed gains; diamonds and bars mark means and two-sided 95% Student-$t$ intervals.*
 
 ## GRPO vs. Dr. GRPO: does objective normalization matter?
 
@@ -192,7 +193,7 @@ Once five-seed gains replicated cleanly at step 50, we tested how much the two n
 \mathcal{L}(\theta) = -\frac{1}{3G}\sum_{i=1}^{G}\sum_{m=1}^{3} \frac{A_{i,m}}{Z_{i,m}} \sum_{t=1}^{|a_{i,m}|} \log \pi_\theta(a_{i,m,t} \mid c_{i,m}, a_{i,m,<t}),
 ```
 
-where $Z_{i,m} = |a_{i,m}|$ for response-length normalization (GRPO) and $Z_{i,m} = L_{\max}$ for fixed-length normalization (Dr. GRPO), while $A_{i,m}$ is either $A_{i,m}^{\mathrm{GRPO}}$ or $A_{i,m}^{\mathrm{Dr.\,GRPO}}$.
+where $Z_{i,m} = |a_{i,m}|$ for response-length normalization (GRPO) and $Z_{i,m} = L_{\max}$ for fixed-length normalization (Dr. GRPO), while $A_{i,m}$ applies $A_i^{\mathrm{GRPO}}$ or $A_i^{\mathrm{Dr.\,GRPO}}$ across the $G$ rewards at turn $m$ (held fixed as a stop-gradient weight).
 
 Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($|a_{i,m}|$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
 
@@ -213,15 +214,15 @@ Completion length moved cleanly across every seed. Under that exact same Dr. GRP
 
 ## What this shows, and how it fits the literature
 
-Across all stages, the on-policy gradient is
+Across all stages, the episodic multi-turn policy gradient is
 
 ```math
 \nabla_\theta J(\theta) =
-\mathbb{E}_{x,\,\tau \sim \pi_\theta}
-\left[A(x, \tau)\,\nabla_\theta \log \pi_\theta(\tau \mid x)\right].
+\mathbb{E}_{x,\,\tau \sim P_\theta(\cdot \mid x)}
+\left[A(x, \tau)\sum_{m=1}^{3} \nabla_\theta \log \pi_\theta(a_m \mid c_m)\right],
 ```
 
-The verifier supplies $A(x, \tau)$, while the current policy $\pi_\theta$ determines which trajectories ever enter the expectation. That split explains why cold-start SFT and RL-zero coexist in [DeepSeek-R1](https://arxiv.org/abs/2501.12948). A large base model can already sample working reasoning paths within a finite rollout budget without cold-start SFT, whereas a 0.6B model on an exact multi-turn tool task started outside that support. Multi-turn cold-start SFT moved valid trajectories into the rollout distribution, and RLVR then lifted held-out accuracy. Our gains establish higher `pass@1` under $G = 4$, which does not by itself tell apart probability sharpening from genuinely new solution modes; as [Yue et al.](https://arxiv.org/abs/2504.13837) show, separating the two requires evaluating `pass@k` at much larger $k$.
+where the environment transitions $P(o_m \mid \dots)$ do not depend on $\theta$ and drop out of $\nabla_\theta \log P_\theta(\tau \mid x)$ (our multi-turn trainer applies the same structure with turn-level advantages $A_{i,m}$ and length normalization $1/Z_{i,m}$ as in $\mathcal{L}(\theta)$ above). The verifier supplies the advantages, while the current policy $\pi_\theta$ controls which trajectories $\tau$ ever enter the expectation. That split explains why cold-start SFT and RL-zero coexist in [DeepSeek-R1](https://arxiv.org/abs/2501.12948). A large base model can already sample working reasoning paths within a finite rollout budget without cold-start SFT, whereas a 0.6B model on an exact multi-turn tool task started outside that support. Multi-turn cold-start SFT moved valid trajectories into the rollout distribution, and RLVR then lifted held-out accuracy. Our gains establish higher `pass@1` under $G = 4$, which does not by itself tell apart probability sharpening from genuinely new solution modes; as [Yue et al.](https://arxiv.org/abs/2504.13837) show, separating the two requires evaluating `pass@k` at much larger $k$.
 
 In multi-turn tool use, exposing real environment observations during SFT is the decisive step. Because early actions change every downstream observation, single-turn demonstrations leave a policy calibrated to static text while failing under live tool outputs. This connects our multi-turn SFT jump directly to on-policy distillation: [Generalized Knowledge Distillation](https://arxiv.org/abs/2306.13649) trains on student rollouts to close train-inference mismatch, [Step-wise On-policy Distillation (SOD)](https://arxiv.org/abs/2605.07725) shows how an early agent mistake cascades across later observations, and [Self-Supervised On-Policy Distillation (SSOPD)](https://arxiv.org/abs/2605.17497) turns correct-vs-wrong contrasts inside a mixed group into dense token-level supervision.
 

@@ -18,7 +18,7 @@ When scaling beyond the quick sanity check, raise `NUM_GENERATIONS` ($G$) before
 NUM_GENERATIONS=8 MAX_STEPS=200 bash recipes/local_training/04_grpo_tiny_math/run.sh
 ```
 
-GRPO computes group-normalized advantages $A_i = (r_i - \mu) / \sigma$ across the $G$ completions for each prompt (with $\mu$ and $\sigma$ the group reward mean and standard deviation). Whenever all $G$ completions receive the same reward (all `0` or all `1`), group variance is zero, every advantage is `0`, and that prompt contributes no policy gradient. At $G = 2$, ties happen on most prompts for a tiny model; increasing $G$ to `4` or `8` yields far more mixed-reward groups per step.
+GRPO computes group-normalized advantages across the $G$ completions for each prompt: $A_i = (r_i - \mu) / \sigma$ when the group reward standard deviation $\sigma > 0$, and $A_i = 0$ when $\sigma = 0$ (where $\mu$ and $\sigma$ are the group mean and population standard deviation). Whenever all $G$ completions receive the same reward (all `0` or all `1`), $\sigma = 0$, every advantage is `0`, and that prompt contributes no policy gradient. At $G = 2$, ties happen on most prompts for a tiny model; increasing $G$ to `4` or `8` yields far more mixed-reward groups per step.
 
 ## Comparing policy-gradient algorithms
 
@@ -31,7 +31,7 @@ ALGORITHM=dapo bash recipes/local_training/04_grpo_tiny_math/run.sh
 ALGORITHM=ppo bash recipes/local_training/04_grpo_tiny_math/run.sh
 ```
 
-- `rloo` (REINFORCE Leave-One-Out): unclipped policy gradient with leave-one-out baseline $A_i = r_i - \frac{1}{G-1}\sum_{j \ne i} r_j$, a sequence-level KL reward penalty against $\pi_{\mathrm{ref}}$, and 1 inner epoch per rollout instead of 4.
+- `rloo` (REINFORCE Leave-One-Out): unclipped policy gradient with 1 inner epoch per rollout instead of 4, forming KL-penalized sequence rewards $\tilde r_i = r_i - \beta \log \frac{\pi_{\mathrm{old}}(y_i \mid x)}{\pi_{\mathrm{ref}}(y_i \mid x)}$ and leave-one-out advantages $A_i = \tilde r_i - \frac{1}{G-1}\sum_{j \ne i} \tilde r_j$.
 - `gspo`: sequence-level clipped importance ratios with a KL penalty against $\pi_{\mathrm{ref}}$.
 - `dapo`: drops the reference policy and KL penalty ($\beta = 0$), uses asymmetric ratio clipping (`--clip-ratio-low`, `--clip-ratio-high`), and resamples zero-variance batches up to `dapo_max_resample=5` retries. On a weak checkpoint where nearly every rollout scores `0`, exhausting all 5 retries raises a `ValueError`; start from a stronger SFT checkpoint or increase `NUM_GENERATIONS`.
-- `ppo`: actor-critic with a learned value network and Generalized Advantage Estimation (GAE); `run.sh` omits `--num-generations` automatically.
+- `ppo`: actor-critic with a learned value head on the policy's hidden states and Generalized Advantage Estimation (GAE); `run.sh` omits `--num-generations` automatically.
