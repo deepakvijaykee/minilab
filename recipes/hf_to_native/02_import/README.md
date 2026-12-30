@@ -8,7 +8,7 @@ bash recipes/hf_to_native/02_import/run.sh
 
 ## Defaults and verification
 
-Defaults are `MODEL=smollm2-135m`, `SAVE_DIR=checkpoints/imported/${MODEL}`, `MAX_SEQ_LEN=512`, `DEVICE=cpu`, and `VERIFY=1`. With `VERIFY=1`, `scripts/import_hf.py` runs both the Hugging Face model and the imported native `GPT` on `"The capital of France is"` in fp32 and prints the maximum and mean absolute logit difference. Import defaults to CPU to avoid GPU memory pressure; pass `DEVICE=cuda` for faster checks on larger models:
+Defaults are `MODEL=smollm2-135m`, `SAVE_DIR=checkpoints/imported/${MODEL}`, `MAX_SEQ_LEN=512`, `DEVICE=cpu`, and `VERIFY=1`. With `VERIFY=1`, `scripts/import_hf.py` runs both the Hugging Face model and the imported native `GPT` on `"The capital of France is"` in fp32 and prints the maximum and mean absolute logit difference. Import defaults to CPU to avoid GPU memory pressure, or pass `DEVICE=cuda` for faster checks on larger models:
 
 ```bash
 MODEL=qwen3-0.6b DEVICE=cpu bash recipes/hf_to_native/02_import/run.sh

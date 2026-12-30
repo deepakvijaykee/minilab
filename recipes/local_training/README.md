@@ -17,7 +17,7 @@ bash recipes/local_training/05_eval_all/run.sh
 
 ## How the six stages connect
 
-Stage 00 trains the shared tokenizer whose hash is checked by every later checkpoint. Stage 01 pretrains the base GPT language model on TinyStories via next-token prediction. Stage 02 runs Supervised Fine-Tuning (SFT) on Alpaca prompt-response pairs $(x, y)$, masking prompt tokens so the model learns an instruction-following format. From that SFT checkpoint, stages 03 and 04 branch into two post-training methods—Direct Alignment Algorithms (such as DPO and SimPO) on preference pairs $(x, y_w, y_l)$ versus online Reinforcement Learning with Verifiable Rewards (RLVR) with GRPO—and stage 05 evaluates all four checkpoints together across `base -> sft -> preference -> grpo`.
+Stage 00 trains the shared tokenizer whose hash is verified by every later checkpoint. Stage 01 pretrains the base GPT language model on TinyStories via next-token prediction. Stage 02 runs Supervised Fine-Tuning (SFT) on Alpaca prompt-response pairs, masking prompt tokens so the model learns an instruction-following format. From that SFT checkpoint, stages 03 and 04 branch into two post-training families: Direct Alignment Algorithms (such as DPO and SimPO) on preference pairs, and online Reinforcement Learning with Verifiable Rewards (RLVR) with GRPO. Stage 05 evaluates all four checkpoints side by side across `base -> sft -> preference -> grpo`.
 
 | Stage | Role in the pipeline | Default output |
 |---|---|---|
@@ -38,7 +38,7 @@ ALGORITHM=simpo bash recipes/local_training/03_preference_tiny/run.sh
 NUM_GENERATIONS=8 MAX_NEW_TOKENS=128 bash recipes/local_training/04_grpo_tiny_math/run.sh
 ```
 
-If you change `MAX_STEPS`, `ALGORITHM`, or `SAVE_DIR` in an earlier stage, pass the resulting step directory (`BASE_CHECKPOINT`, `SFT_CHECKPOINT`, `PREFERENCE_CHECKPOINT`, or `GRPO_CHECKPOINT`) to downstream scripts. The model architecture chosen in stage 01 is saved in `config.json` and loaded automatically by stages 02 through 05; passing `PRESET` to stages 02–04 only updates the upfront VRAM estimate.
+If you change `MAX_STEPS`, `ALGORITHM`, or `SAVE_DIR` in an earlier stage, pass the resulting step directory (`BASE_CHECKPOINT`, `SFT_CHECKPOINT`, `PREFERENCE_CHECKPOINT`, or `GRPO_CHECKPOINT`) to downstream scripts. The model architecture chosen in stage 01 is saved in `config.json` and loaded automatically by stages 02 through 05. Passing `PRESET` to stages 02 through 04 only updates the upfront VRAM estimate.
 
 ## Memory estimates and run metrics
 
@@ -48,4 +48,4 @@ Stages 01 through 04 run `scripts/estimate_vram.py` before initializing the mode
 python scripts/estimate_vram.py --model gpt-25m --method grpo --seq-len 512 --batch-size 1 --num-generations 4
 ```
 
-Every training stage writes `run_metrics.json` into both its final `step_<N>` folder and its save root, capturing wall time, throughput, and—on CUDA—PyTorch's peak memory stats (`max_memory_allocated_gb`, `max_memory_reserved_gb`; omitted on CPU). Each stage folder holds `run.sh`, `config.yaml`, `README.md`, `expected_metrics.md`, and `sample_outputs.md`.
+Every training stage writes `run_metrics.json` into both its final `step_<N>` folder and its save root, recording wall time, throughput, and PyTorch peak CUDA memory (`max_memory_allocated_gb` and `max_memory_reserved_gb` on GPU runs). Each stage folder holds `run.sh`, `config.yaml`, `README.md`, `expected_metrics.md`, and `sample_outputs.md`.

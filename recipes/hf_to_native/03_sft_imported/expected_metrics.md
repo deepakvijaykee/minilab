@@ -8,4 +8,4 @@ The final checkpoint saves to `checkpoints/imported/<model>-sft/step_<MAX_STEPS>
 
 Because SmolLM2-135M already models general English well, SFT loss starts much lower than on `gpt-10m` and drops gradually as the model adapts to Alpaca's prompt-response format. A sharp jump in loss usually means `LR` is too high and pretrained weights are degrading.
 
-At the end of the run, `scripts/sft.py` runs the same three prompts (`Give three tips for staying healthy.`, `What is the capital of France?`, and `Explain gravity.`) used in the local-training track so both tracks can be compared directly. At 100 steps with `BATCH_SIZE=1`, expect light formatting polish on top of base fluency; raise `MAX_STEPS` and `MAX_EXAMPLES` for a stronger instruction-tuned checkpoint.
+At the end of the run, `scripts/sft.py` runs the same three prompts (`Give three tips for staying healthy.`, `What is the capital of France?`, and `Explain gravity.`) used in the local-training track so both tracks can be compared directly. At 100 steps with `BATCH_SIZE=1`, expect light formatting polish on top of base fluency. Raise `MAX_STEPS` and `MAX_EXAMPLES` for a stronger instruction-tuned checkpoint.

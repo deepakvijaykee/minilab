@@ -10,9 +10,9 @@ bash recipes/local_training/00_train_tokenizer/run.sh
 
 Defaults are `TOKENIZER_TYPE=bpe`, `DATASET=tinystories`, `VOCAB_SIZE=4096`, `NUM_TEXTS=5000`, and `TOKENIZER=checkpoints/local_training/tokenizer.json`.
 
-At small model widths, the embedding table makes up a large fraction of total parameters even when input embeddings and `lm_head` share weights. On `gpt-10m` (`dim=256`, 6 layers), the transformer blocks account for 6.29M parameters; a 4,096-token vocabulary adds ~1.05M parameters (7.34M total), whereas a 16,384-token vocabulary grows the embedding table to ~4.19M (10.49M total). Keeping the default at 4k leaves most of the parameter budget in the attention and FFN layers while compressing TinyStories cleanly.
+At small model widths, the embedding table takes up a large share of total parameters even when input embeddings and `lm_head` share weights. On `gpt-10m` (`dim=256`, 6 layers), the transformer blocks account for 6.29M parameters. A 4,096-token vocabulary adds roughly 1.05M parameters (7.34M total), whereas a 16,384-token vocabulary expands the embedding table to roughly 4.19M (10.49M total). Keeping the default at 4k leaves most of the parameter budget in attention and feed-forward layers while compressing TinyStories cleanly.
 
-If you increase `VOCAB_SIZE`, increase `NUM_TEXTS` as well so BPE sees enough frequent token pairs to fill the larger vocabulary:
+If you raise `VOCAB_SIZE`, raise `NUM_TEXTS` as well so BPE sees enough frequent token pairs to fill the larger vocabulary:
 
 ```bash
 VOCAB_SIZE=8192 NUM_TEXTS=15000 bash recipes/local_training/00_train_tokenizer/run.sh
@@ -20,7 +20,7 @@ VOCAB_SIZE=8192 NUM_TEXTS=15000 bash recipes/local_training/00_train_tokenizer/r
 
 ## Swapping tokenizer families or corpora
 
-`TOKENIZER_TYPE` accepts `bpe`, `unigram`, `wordpiece`, or `character`, and `DATASET` accepts `tinystories`, `wikitext`, `openwebtext`, or `text8` (pass `NUM_TEXTS=0` for `text8`). For the fixed 256-token UTF-8 byte tokenizer, run `scripts/train_tokenizer.py` directly because `byte` rejects `--dataset` and `--num-texts`:
+`TOKENIZER_TYPE` accepts `bpe`, `unigram`, `wordpiece`, or `character`, and `DATASET` accepts `tinystories`, `wikitext`, `openwebtext`, or `text8` (pass `NUM_TEXTS=0` for `text8`). For the fixed 256-token UTF-8 byte tokenizer, call `scripts/train_tokenizer.py` directly because `byte` rejects `--dataset` and `--num-texts`:
 
 ```bash
 python scripts/train_tokenizer.py --type byte --save checkpoints/local_training/tokenizer.json
