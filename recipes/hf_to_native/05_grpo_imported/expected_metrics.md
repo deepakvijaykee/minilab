@@ -8,10 +8,12 @@ in favor of asymmetric ratio clipping.
 The eval block mirrors the local-training GRPO recipe. It prints up
 to five `Q/A/(predicted, expected, OK|WRONG)` lines followed by a
 summary line of the form
-`GSM8K test subset (20 of full split) accuracy: <correct>/<total> = <pct>%`.
+`gsm8k subset (20) accuracy: <correct>/<total> = <pct>%` (or
+`gsm8k accuracy: ...` when `EVAL_EXAMPLES=0`).
 The `run_metrics.json` file is written under
-`checkpoints/imported/<model>-grpo/step_<MAX_STEPS>/`, alongside the
-model artifacts.
+`checkpoints/imported/<model>-grpo/step_<MAX_STEPS>/` (and copied to
+`checkpoints/imported/<model>-grpo/run_metrics.json`), alongside
+per-step RL telemetry in `online_rl_metrics.jsonl`.
 
 Twenty-five outer steps with two generations per prompt sits below
 the noise floor for any meaningful GRPO accuracy estimate. The

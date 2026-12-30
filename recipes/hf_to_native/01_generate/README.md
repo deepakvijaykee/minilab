@@ -20,8 +20,10 @@ these are overridable from the command line:
 MODEL=qwen3-0.6b DEVICE=cuda PROMPT="Solve 12+37." bash recipes/hf_to_native/01_generate/run.sh
 ```
 
-The `DTYPE` variable is left empty by default, which lets the
-script defer to whatever dtype Transformers picks for the
-preset. Setting it (for example `DTYPE=bfloat16`) is only useful when
-that automatic choice needs to be overridden, typically to match the
-dtype a downstream import or training run will use.
+The `DTYPE` variable is left empty by default, which uses each preset's
+default (`float16` for SmolLM2, `bfloat16` for Gemma 3 and Qwen3) on
+CUDA and falls back to `float32` on CPU. Setting it (for example
+`DTYPE=bfloat16`) is only useful when that automatic choice needs to be
+overridden, typically to match the dtype a downstream import or training
+run will use. On CUDA runs, the script also prints peak allocated and
+reserved memory at the end.

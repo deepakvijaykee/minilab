@@ -33,3 +33,10 @@ trainable starting point, which is the standard choice in the DPO
 literature: the reference is the policy immediately before
 preference tuning, so the KL is measuring movement away from that
 exact distribution.
+
+If you run `ALGORITHM=kto`, set an even `BATCH_SIZE >= 2` (for example
+`BATCH_SIZE=2`), since KTO splits each pair into two binary rows and
+rejects odd batch sizes. `ALGORITHM=repo` does not take `--beta` and
+`run.sh` omits it automatically. If you change `ALGORITHM` or
+`MAX_STEPS` here, pass the saved step directory as `POLICY_CHECKPOINT`
+to recipe 05.

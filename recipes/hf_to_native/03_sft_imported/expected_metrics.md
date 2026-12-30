@@ -3,8 +3,11 @@
 The final checkpoint is
 `checkpoints/imported/<model>-sft/step_<MAX_STEPS>`, which defaults to
 `step_100`. On disk it carries `model.pt`, `config.json`,
-`model_type.txt`, and the copied tokenizer, matching the layout of
-any from-scratch SFT checkpoint produced by the local-training recipes.
+`model_type.txt`, `trainer_state.pt`, `run_meta.json`, and
+`run_metrics.json`, matching the layout of
+any from-scratch SFT checkpoint produced by the local-training recipes;
+the tokenizer stays at `checkpoints/imported/<model>/tokenizer.json` and
+is referenced there by later stages.
 The `run_metrics.json` file is written to the same directory and also in
 the recipe save root, and on CUDA it records peak PyTorch allocator
 memory, the number to size against before scaling the run up.

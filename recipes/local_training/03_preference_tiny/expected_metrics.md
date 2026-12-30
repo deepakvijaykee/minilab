@@ -11,10 +11,14 @@ also the strength of the KL pull toward the reference: a larger beta
 holds the policy closer to SFT, a smaller one lets it drift further.
 
 The reference-using algorithms (DPO, IPO, KTO) print both `Trainable:`
-and `Frozen reference:` at startup. They hold a second frozen copy of the
+and `Frozen reference:` at startup and save `ref_path.txt` inside the
+step directory so `--resume-from` restores the same frozen reference.
+They hold a second frozen copy of the
 model, so their resident weights are roughly double the reference-free
 variants. The reference is scored under a no-gradient pass, so the added
-cost is weights, not activations. SimPO, ORPO, CPO, and RePO drop the
+cost is weights, not activations. For `kto`, the reported dataset size
+is `2 * MAX_EXAMPLES` because each pair splits into two binary rows.
+SimPO, ORPO, CPO, and RePO drop the
 reference forward and replace it with a length- or margin-based
 regularizer. The savings show up directly in
 `estimate_vram.py`, which is the reason the reference-free variants
@@ -31,6 +35,6 @@ any of those answers is in absolute terms is fixed by the base.
 These runs validate the loss path and the reference-model handling.
 What they do not do is move preference behavior far, and the reason is
 built into the scale. HH-RLHF preferences at this scale mostly reflect
-stylistic surface features that a 7.5M-parameter model can fit, and the
+stylistic surface features that a 7.3M-parameter model can fit, and the
 updates stay small enough that the policy remains close to SFT no matter
 how many steps the trainer takes.

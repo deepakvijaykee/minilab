@@ -21,16 +21,16 @@ cache.
 
 ## Curated models
 
-| Alias | Hugging Face repo | Size | Role |
-| --- | --- | ---: | --- |
-| `smollm2-135m` | `HuggingFaceTB/SmolLM2-135M` | 135M | smallest pretrained baseline |
-| `smollm2-135m-instruct` | `HuggingFaceTB/SmolLM2-135M-Instruct` | 135M | tiny instruct baseline |
-| `gemma3-270m` | `google/gemma-3-270m` | 270M | small modern pretrained baseline |
-| `gemma3-270m-it` | `google/gemma-3-270m-it` | 270M | small modern instruct baseline |
-| `smollm2-360m` | `HuggingFaceTB/SmolLM2-360M` | 360M | lightweight pretrained baseline |
-| `smollm2-360m-instruct` | `HuggingFaceTB/SmolLM2-360M-Instruct` | 360M | lightweight instruct baseline |
-| `qwen3-0.6b` | `Qwen/Qwen3-0.6B` | 0.6B | main modern sub-1B baseline |
-| `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` | 0.6B | main modern sub-1B pretrained baseline |
+| Alias | Hugging Face repo | Size | Default dtype | Role |
+| --- | --- | ---: | --- | --- |
+| `smollm2-135m` | `HuggingFaceTB/SmolLM2-135M` | 135M | `float16` | smallest pretrained baseline |
+| `smollm2-135m-instruct` | `HuggingFaceTB/SmolLM2-135M-Instruct` | 135M | `float16` | tiny instruct baseline |
+| `gemma3-270m` | `google/gemma-3-270m` | 270M | `bfloat16` | small modern pretrained baseline |
+| `gemma3-270m-it` | `google/gemma-3-270m-it` | 270M | `bfloat16` | small modern instruct baseline |
+| `smollm2-360m` | `HuggingFaceTB/SmolLM2-360M` | 360M | `float16` | lightweight pretrained baseline |
+| `smollm2-360m-instruct` | `HuggingFaceTB/SmolLM2-360M-Instruct` | 360M | `float16` | lightweight instruct baseline |
+| `qwen3-0.6b` | `Qwen/Qwen3-0.6B` | 0.6B | `bfloat16` | main modern sub-1B baseline |
+| `qwen3-0.6b-base` | `Qwen/Qwen3-0.6B-Base` | 0.6B | `bfloat16` | main modern sub-1B pretrained baseline |
 
 ## Commands
 
@@ -68,6 +68,13 @@ bash recipes/hf_to_native/03_sft_imported/run.sh
 bash recipes/hf_to_native/04_preference_imported/run.sh
 bash recipes/hf_to_native/05_grpo_imported/run.sh
 ```
+
+Unlike `recipes/local_training/` (where preference tuning and GRPO both
+branch from SFT), these recipes chain sequentially by default:
+`02_import -> 03_sft_imported -> 04_preference_imported (SimPO) -> 05_grpo_imported`.
+If you change `MAX_STEPS` or `ALGORITHM` in an earlier stage (or want
+recipe 05 to start directly from SFT), pass `SFT_CHECKPOINT=...` to
+recipe 04 or `POLICY_CHECKPOINT=...` to recipe 05.
 
 List curated presets:
 

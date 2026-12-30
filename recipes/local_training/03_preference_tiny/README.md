@@ -31,4 +31,8 @@ ALGORITHM=simpo bash recipes/local_training/03_preference_tiny/run.sh
 ALGORITHM=orpo bash recipes/local_training/03_preference_tiny/run.sh
 ```
 
-The `--dataset` flag accepts `hh` and `ultrafeedback`.
+The `--dataset` flag accepts `hh` and `ultrafeedback`. Note that `kto`
+splits each preference pair into two unpaired desirable/undesirable rows
+and requires an even `BATCH_SIZE >= 2` (the default `2` works out of the
+box), while `repo` does not take `--beta` (`run.sh` omits it
+automatically).

@@ -2,7 +2,7 @@
 
 ```text
 == base: checkpoints/local_training/lm/step_1000 ==
-Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,512,832 params)
+Loaded checkpoints/local_training/lm/step_1000 (gpt) on cuda (7,343,360 params)
 tinystories validation perplexity: 38.4
 Distinct-1: 0.412
 Distinct-2: 0.731

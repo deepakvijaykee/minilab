@@ -98,17 +98,18 @@ and `PRESET` for a longer run.
 Three GPT presets cover the useful laptop range, differing only in width,
 depth, and context length:
 
-| Preset | dim | layers | heads | context | Typical role |
-|---|---:|---:|---:|---:|---|
-| `gpt-10m` | 256 | 6 | 8 | 512 | tokenizer, pretraining, SFT, and preference runs |
-| `gpt-25m` | 384 | 8 | 8 | 512 | larger, more realistic alignment experiments |
-| `gpt-60m` | 512 | 12 | 8 | 1024 | stretch runs with more headroom |
+| Preset | dim | layers | heads | context | Params (4k vocab) | Typical role |
+|---|---:|---:|---:|---:|---:|---|
+| `gpt-10m` | 256 | 6 | 8 | 512 | 7.3M | tokenizer, pretraining, SFT, and preference runs |
+| `gpt-25m` | 384 | 8 | 8 | 512 | 20.5M | larger, more realistic alignment experiments |
+| `gpt-60m` | 512 | 12 | 8 | 1024 | 52.4M | stretch runs with more headroom |
 
-Parameter count is not fixed by the preset alone. The embedding and output
-projection dominate at this scale, so the total moves with the tokenizer
-vocabulary: at the default 4k vocabulary `gpt-10m` is about 7.5M
-parameters, and a 16k vocabulary lifts the same preset toward roughly 13M,
-almost entirely through the token embeddings.
+Parameter count is not fixed by the preset alone. Even with weight-tied
+token embeddings and output projection, the embedding table is a large
+share of the model at this scale: at the default 4,096-token vocabulary
+`gpt-10m` has 7.34M parameters, and moving to a 16,384-token vocabulary
+lifts it to 10.49M (adding roughly 3.1M to 6.3M parameters across the
+presets depending on width).
 
 ## What the tiny runs can and cannot show
 
@@ -165,7 +166,7 @@ python scripts/estimate_vram.py --model gpt-25m --method grpo --seq-len 512 --ba
 Train a tokenizer and model:
 
 ```bash
-python scripts/train_tokenizer.py --dataset tinystories --output tokenizer.json
+python scripts/train_tokenizer.py --dataset tinystories --save tokenizer.json
 python scripts/pretrain_lm.py --tokenizer tokenizer.json --preset gpt-10m
 ```
 
@@ -180,14 +181,14 @@ Run verifier-guided training and generation:
 
 ```bash
 python scripts/grpo.py --tokenizer tokenizer.json --checkpoint checkpoints/sft/step_3000
-python scripts/generate.py --tokenizer tokenizer.json --checkpoint checkpoints/grpo/step_1000 --prompt "Solve 12 + 30."
+python scripts/generate.py --tokenizer tokenizer.json --checkpoint checkpoints/grpo/step_500 --prompt "Solve 12 + 30."
 ```
 
 Inspect or import a Hugging Face model:
 
 ```bash
-python scripts/hf_inspect.py --model HuggingFaceTB/SmolLM2-135M
-python scripts/import_hf.py --model HuggingFaceTB/SmolLM2-135M --output checkpoints/imported/smollm2-135m
+python scripts/hf_inspect.py --model smollm2-135m
+python scripts/import_hf.py --model smollm2-135m --save-dir checkpoints/imported/smollm2-135m --verify
 ```
 
 See `recipes/hf_to_native/` for the complete import, SFT, preference, and GRPO sequence.
@@ -308,7 +309,8 @@ makes swapping one component for a comparison run a one-line change.
   agentic rollout lanes in `minilab/agentic_lanes.py`.
 - `minilab/data.py` and `minilab/tasks/`: dataset helpers for TinyStories,
   Alpaca, HH-RLHF, UltraFeedback, and GSM8K, plus the agentic calculator,
-  the deterministic verifier toys, and reasoning-gym tasks.
+  the structured-output curriculum, the deterministic verifier toys, and
+  reasoning-gym tasks.
 - `minilab/generation.py`: autoregressive and verifier-guided decoding.
 - `minilab/evaluation.py`, `minilab/evalbench.py`, `minilab/verifiers.py`,
   `minilab/diagnostics.py`, and `minilab/rl_diagnostics.py`: metrics,
@@ -336,9 +338,7 @@ makes swapping one component for a comparison run a one-line change.
 - `scripts/compare_attention.py`, `scripts/compare_position.py`,
   `scripts/compare_connection.py`, and `scripts/compare_mtp.py`: matched
   component-ablation experiments.
-- `scripts/benchmark_generation.py` and
-  `scripts/benchmark_msa_attention.py`: generation and attention-kernel
-  benchmarks.
+- `scripts/benchmark_generation.py`: generation throughput benchmark.
 - `scripts/common.py` and `scripts/hf_common.py`: shared helpers for the
   entry points.
 - `recipes/`: the reproducible local-training and Hugging-Face workflows

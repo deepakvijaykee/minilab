@@ -9,7 +9,7 @@ the loss curve flattens.
 
 The default Alpaca prompts (`Give three tips for staying healthy.`,
 `What is the capital of France?`, `Explain gravity.`) ask for broad
-factual knowledge, the kind a 7.5M-parameter model has nowhere
+factual knowledge, the kind a 7.3M-parameter model has nowhere
 near the capacity to memorize. The result is answers that are on-topic
 but factually wrong. The response template dominates the answer content,
 which is the expected ordering: the format is carried by the output

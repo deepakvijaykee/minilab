@@ -12,6 +12,7 @@ defaults:
   max_steps: 100
   warmup_steps: 20
   batch_size: 1
+  lr: 0.00001
   num_generations: 2
   max_new_tokens: 64
   max_examples: 500
@@ -24,5 +25,10 @@ environment_overrides:
   PRESET: model preset used by the estimator
   SEQ_LEN: token sequence length
   MAX_STEPS: training steps
-  NUM_GENERATIONS: rollout group size
+  WARMUP_STEPS: linear warmup steps
+  BATCH_SIZE: prompt batch size
+  LR: peak learning rate
+  NUM_GENERATIONS: rollout group size (ignored when ALGORITHM=ppo)
   MAX_NEW_TOKENS: rollout length
+  MAX_EXAMPLES: training dataset cap
+  EVAL_EXAMPLES: held-out GSM8K test subset size (0 = full split)

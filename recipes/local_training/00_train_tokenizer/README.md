@@ -17,10 +17,17 @@ TinyStories rows and writes the result to
 `checkpoints/local_training/tokenizer.json`. Downstream recipes read that
 path unless `TOKENIZER` is overridden.
 
-The 4k choice is what keeps `gpt-10m` near its ~7.5M size; the preset
+The 4k choice is what keeps `gpt-10m` at 7.34M parameters; the preset
 name is nominal, and the realized count depends on the vocabulary. At
-`dim=256` the token embedding is roughly one million parameters, and the
-transformer blocks account for most of the rest. Pushing the vocabulary up to 16k
-moves the same preset toward roughly thirteen million parameters, almost
-entirely through the embedding and output projection. The preset table
-in the root README covers that range.
+`dim=256`, the weight-tied embedding table takes about 1.05M parameters
+at 4,096 tokens, and the transformer blocks account for the remaining
+6.29M. Pushing the vocabulary up to 16,384 grows the embedding table to
+about 4.19M parameters, moving `gpt-10m` to 10.49M total. If you raise
+`VOCAB_SIZE`, raise `NUM_TEXTS` as well so BPE has enough text to learn
+the extra merges. The preset table in the root README covers that range.
+
+You can also switch `TOKENIZER_TYPE` (`bpe`, `unigram`, `wordpiece`, or
+`character`) or `DATASET` (`tinystories`, `wikitext`, `openwebtext`, or
+`text8` with `NUM_TEXTS=0`). For the fixed byte tokenizer, call
+`python scripts/train_tokenizer.py --type byte --save checkpoints/local_training/tokenizer.json`
+directly, since `byte` rejects `--dataset` and `--num-texts`.

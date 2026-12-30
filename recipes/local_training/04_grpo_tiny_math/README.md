@@ -33,18 +33,25 @@ Switch algorithms with `ALGORITHM=`:
 
 ```bash
 ALGORITHM=rloo bash recipes/local_training/04_grpo_tiny_math/run.sh
+ALGORITHM=gspo bash recipes/local_training/04_grpo_tiny_math/run.sh
 ALGORITHM=dapo bash recipes/local_training/04_grpo_tiny_math/run.sh
+ALGORITHM=ppo bash recipes/local_training/04_grpo_tiny_math/run.sh
 ```
 
 DAPO is structurally different from the GRPO and RLOO branches. It
-removes the KL penalty entirely (`--kl-coef 0` is enforced) and takes
+removes the KL penalty entirely (`--kl-coef 0` is enforced), takes
 asymmetric clipping with `--clip-ratio-low` and `--clip-ratio-high`
-in place of a single symmetric ratio. The asymmetric clip is what
+in place of a single symmetric ratio, and dynamically resamples
+zero-variance batches (up to `dapo_max_resample=5` retries, raising a
+`ValueError` if a very weak starting checkpoint yields zero reward
+variance on every retry). The asymmetric clip is what
 plays the role the reference KL plays in GRPO: it constrains how far
 the policy can move from the rollout distribution. RLOO is closer to
 GRPO in shape but runs one inner epoch instead of four, which trades
 sample reuse for fresher rollouts at the cost of more wall time per
-unit of effective batch.
+unit of effective batch. `gspo` applies sequence-level clipped ratios
+with a frozen reference, and `ppo` runs actor-critic with a value head
+(`run.sh` omits `--num-generations` automatically for `ppo`).
 
 The group size, controlled by `NUM_GENERATIONS`, matters more for RLVR
 signal than the total step count does. The advantage in GRPO is a

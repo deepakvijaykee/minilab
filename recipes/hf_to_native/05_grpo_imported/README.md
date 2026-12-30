@@ -14,12 +14,14 @@ bash recipes/hf_to_native/05_grpo_imported/run.sh
 The defaults are an `smollm2-135m` SimPO policy, GRPO for 25 outer
 steps at `batch_size=1` with two generations per prompt, 64 maximum
 new tokens, 100 training examples, and 20 evaluation examples. Output
-is written to `checkpoints/imported/smollm2-135m-grpo`.
+is written to `checkpoints/imported/smollm2-135m-grpo`. Override
+`ALGORITHM=` to test other online RL variants such as `rloo`, `gspo`,
+`dapo`, or `ppo` (`run.sh` omits `--num-generations` for `ppo`).
 
 These defaults stay small because RLVR on a 135M model is much heavier
 per outer step than on the local `gpt-10m`. Rollout-phase memory scales
 with the policy size and the number of generations, so the per-step
-cost grows with the model, roughly the ratio of 135M to the local 7.5M.
+cost grows with the model, roughly the ratio of 135M to the local 7.3M.
 Expect noticeably longer wall time per step than the local-training
 GRPO recipe.
 

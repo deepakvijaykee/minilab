@@ -46,6 +46,13 @@ ALGORITHM=simpo bash recipes/local_training/03_preference_tiny/run.sh
 NUM_GENERATIONS=8 MAX_NEW_TOKENS=128 bash recipes/local_training/04_grpo_tiny_math/run.sh
 ```
 
+If you change `MAX_STEPS`, `ALGORITHM`, or `SAVE_DIR` in an earlier stage,
+pass the matching checkpoint path (`BASE_CHECKPOINT`, `SFT_CHECKPOINT`,
+`PREFERENCE_CHECKPOINT`, or `GRPO_CHECKPOINT`) to downstream recipes.
+The architecture chosen in recipe 01 is saved in `config.json` and loaded
+automatically by recipes 02 through 05; setting `PRESET` in recipes 02
+through 04 only updates the upfront VRAM estimate.
+
 Estimate memory before a larger run:
 
 ```bash

@@ -20,5 +20,7 @@ environment_overrides:
   PRESET: model preset used by the estimator
   SEQ_LEN: token sequence length
   MAX_STEPS: training steps
+  WARMUP_STEPS: linear warmup steps
   BATCH_SIZE: dataloader batch size
+  LR: peak learning rate
   MAX_EXAMPLES: dataset cap
