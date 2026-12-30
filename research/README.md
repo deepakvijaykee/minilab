@@ -25,23 +25,23 @@ assistant (a_3): <answer>15</answer>
 
 The verifier assigns binary outcome reward `1` only when six exact-match checks pass together: both tool-call turns emit valid JSON inside `<tool_call>...</tool_call>`, both call `add`, the first call uses the two source integers from the prompt, the second call uses the returned first observation and the third integer, both tool outputs match the executed calls, and the final turn emits `<answer>...</answer>` matching the second tool output. Any error gives reward `0`.
 
-Our multi-turn RLVR trainer runs single-epoch, unclipped, reference-free policy gradient updates (`kl_coef = 0`, no PPO clipping, equal `1/3` weight across the three assistant turns). Each turn gets its own binary exact-match reward: exact first-call execution for turn 1, exact second-call execution for turn 2, and full episode success for the final answer turn. Finer metrics (JSON validity, tool name, argument schema, answer-tag format, and grounding) are logged only for diagnosis and never used as shaped rewards.
+Our multi-turn RLVR trainer runs single-epoch, unclipped, reference-free policy-gradient updates (KL coefficient $\beta = 0$, no PPO clipping, equal $1/3$ weight across the three assistant turns). Each turn gets its own binary exact-match reward: exact first-call execution for turn 1, exact second-call execution for turn 2, and full episode success for the final answer turn. Finer diagnostics (JSON validity, tool name, argument schema, answer-tag format, and whether the final answer matches the second tool output) are logged only for inspection and never used as shaped rewards.
 
 Two other task groups appear throughout the study. To detect catastrophic forgetting, we track three earlier skills that the initial SFT model already handles well: raw Python code repair (plain code without Markdown fences), single-tool calculator calls, and exact `<answer>` formatting. Early experiments also test single-tool calculator challenges involving signed integers, distractor numbers, error recovery, and single-turn chained arithmetic (computing an intermediate sum mentally before a single tool call), plus held-out Python repair tasks.
 
-Following standard RLVR notation, all RL runs use batch size `1` (one prompt per optimizer step) and sample a group of $G = 4$ rollouts per prompt with binary rewards $r_1, \dots, r_G \in \{0, 1\}$. Dr. GRPO computes mean-centered advantages:
+Following standard RLHF and RLVR notation, all RL runs use batch size `1` (one prompt per optimizer step) and sample a group of $G = 4$ rollouts per prompt with binary rewards $r_1, \dots, r_G \in \{0, 1\}$, group mean $\mu = \frac{1}{G}\sum_{j=1}^G r_j$, and population standard deviation $\sigma = \mathrm{std}(r_1, \dots, r_G)$. Dr. GRPO uses mean-centered advantages:
 
 ```math
-A_i^{\mathrm{Dr.\,GRPO}} = r_i - \mathrm{mean}(r_1, \dots, r_G).
+A_i^{\mathrm{Dr.\,GRPO}} = r_i - \mu.
 ```
 
-Standard GRPO divides by the group's population standard deviation whenever it is nonzero (and sets the advantage to `0` on zero-variance groups):
+Standard GRPO divides by $\sigma$ whenever it is nonzero (and sets the advantage to `0` on zero-variance groups):
 
 ```math
 A_i^{\mathrm{GRPO}} =
 \begin{cases}
-\dfrac{r_i - \mathrm{mean}(r_1, \dots, r_G)}{\mathrm{std}(r_1, \dots, r_G)}, & \mathrm{std}(r_1, \dots, r_G) > 0, \\[6pt]
-0, & \mathrm{std}(r_1, \dots, r_G) = 0.
+\dfrac{r_i - \mu}{\sigma}, & \sigma > 0, \\[6pt]
+0, & \sigma = 0.
 \end{cases}
 ```
 
@@ -62,13 +62,13 @@ To separate genuine generalization from overfitting to the rollout stream or pip
 
 We report the gain in held-out accuracy over the `lr=0` control across three seeds (`17, 42, 73`) in early runs and five seeds (`17, 42, 73, 101, 137`) in the later checkpoint and normalization studies, summarized with two-sided 95% Student-$t$ confidence intervals. With three or five seeds, those intervals are small-sample uncertainty summaries rather than population guarantees. Training and evaluation seeds and prompts stayed strictly disjoint and were retired after each stage so later runs never reused earlier prompts. Percentages below are rounded to one decimal place from exact counts, so a reported difference or mean can occasionally differ by `0.1` points from subtracting rounded table entries.
 
-Our main experiments used Qwen3-0.6B (`596.6M` parameters) imported natively into Minilab and checked for fp32 logit parity against Hugging Face (`4.5e-05` max and `4.0e-06` mean absolute error). Every fine-tuned run used query/value LoRA (`rank=4`, `alpha=8`) on frozen base weights, with maximum generation length $L_{\max} = 64$ tokens per turn and learning rate `1e-5` on trained RL runs, on one NVIDIA L4 GPU.
+Our main experiments used Qwen3-0.6B (`596.6M` parameters) imported natively into Minilab and checked for fp32 logit match against Hugging Face (`4.5e-05` max and `4.0e-06` mean absolute error). Every fine-tuned run used query/value LoRA (`rank=4`, `alpha=8`) on frozen base weights, with maximum generation length $L_{\max} = 64$ tokens per turn and learning rate `1e-5` on trained RL runs, on one NVIDIA L4 GPU.
 
-One memory fix made multi-turn RL fit on that GPU. Holding all $4 \times 3 = 12$ per-turn computation graphs at once overflowed the L4's `21.6 GB` VRAM. Streaming backward released each turn's graph right after accumulating its scaled gradient into the same optimizer step, dropping peak memory to `4.5 GB` on the sanity run and `4.7–4.8 GB` on final runs with identical gradients.
+One memory fix made multi-turn RL fit on that GPU. Holding all $4 \times 3 = 12$ per-turn computation graphs at once overflowed the L4's `21.6 GB` VRAM. Running backward one turn at a time freed each turn's graph right after accumulating its scaled gradient into the same optimizer step, dropping peak memory to `4.5 GB` on the sanity run and `4.7–4.8 GB` on final runs with identical gradients.
 
 ## False starts: zero variance, format SFT, and a misleading training curve
 
-Before changing any model or dataset, we checked whether zero reward reflected a bug or a policy that never sampled valid outputs. Deterministic task generation, hidden and metamorphic verifier tests, native checkpoint import, LoRA wiring, multi-turn credit assignment, and resume checks all passed. A local `7.37M`-parameter model then ran two 10-step CUDA loops cleanly, yet every completion collapsed into repeated `s` tokens. Rewards, variance, and advantages stayed at zero: the trainer and verifier worked, while the model never sampled a valid trajectory.
+Before changing any model or dataset, we checked whether zero reward reflected a bug or a policy that never sampled valid outputs. Deterministic task generation, hidden test cases and input-perturbation verifier tests, native checkpoint import, LoRA wiring, multi-turn credit assignment, and resume checks all passed. A local `7.37M`-parameter model then ran two 10-step CUDA loops cleanly, yet every completion collapsed into repeated `s` tokens. Rewards, variance, and advantages stayed at zero: the trainer and verifier worked, while the model never sampled a valid trajectory.
 
 Imported SmolLM2-135M and Qwen3-0.6B produced readable Python and tool-like JSON, yet both still scored `0.0%` exact-match reward on the single-tool check. We dropped SmolLM2-135M and kept Qwen3-0.6B because intermediate single-tool checks showed real partial ability (scores from `0.25` to `0.75`), failing mainly on malformed closing tags and JSON syntax. Because reward variance was zero, launching RL directly would have trained on zero gradients, so we moved upstream to cold-start SFT.
 
@@ -186,14 +186,20 @@ Across $B$ prompt groups, the expected number of informative groups is $B\,\math
 
 ## GRPO vs. Dr. GRPO: does objective normalization matter?
 
-Once five-seed gains replicated cleanly at step 50, we tested how much the two normalization choices separating GRPO and Dr. GRPO mattered. Standard GRPO divides group advantages by reward standard deviation (creating a difficulty bias that upweights low-variance prompts) and divides each completion's token loss by its own length $|a_i|$ (creating a length bias that shrinks per-token updates on longer completions). Dr. GRPO drops standard-deviation scaling and normalizes token loss by the fixed maximum generation length $L_{\max}$. Because our multi-turn trainer runs single-epoch, unclipped, reference-free updates (`kl_coef = 0`), crossing these two factors isolates them cleanly without clipping or KL interactions.
+Once five-seed gains replicated cleanly at step 50, we tested how much the two normalization choices separating GRPO and Dr. GRPO mattered. Standard GRPO divides group advantages by $\sigma$ (creating a difficulty bias that upweights low-variance prompts) and divides each turn's token loss by its realized length $|a_{i,m}|$ (creating a length bias that shrinks per-token updates on longer completions). Dr. GRPO drops division by $\sigma$ and normalizes token loss by the fixed maximum generation length $L_{\max}$. Because our multi-turn trainer runs single-epoch, unclipped, reference-free updates ($\beta = 0$), its loss over rollouts $i \in \{1, \dots, G\}$ and assistant turns $m \in \{1, 2, 3\}$ (with context $c_{i,m}$ and generated tokens $a_{i,m}$) isolates the two factors cleanly:
 
-Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($|a_i|$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
+```math
+\mathcal{L}(\theta) = -\frac{1}{3G}\sum_{i=1}^{G}\sum_{m=1}^{3} \frac{A_{i,m}}{Z_{i,m}} \sum_{t=1}^{|a_{i,m}|} \log \pi_\theta(a_{i,m,t} \mid c_{i,m}, a_{i,m,<t}),
+```
+
+where $Z_{i,m} = |a_{i,m}|$ for response-length normalization (GRPO) and $Z_{i,m} = L_{\max}$ for fixed-length normalization (Dr. GRPO), while $A_{i,m}$ is either $A_{i,m}^{\mathrm{GRPO}}$ or $A_{i,m}^{\mathrm{Dr.\,GRPO}}$.
+
+Starting from the same five step-50 checkpoints on a fresh 20-step block with matched `lr=0` controls (`64` held-out rollouts per seed), we crossed GRPO vs. Dr. GRPO advantage scaling against response-length ($|a_{i,m}|$) vs. fixed-length ($L_{\max} = 64$) loss normalization. All four variants beat their matched `lr=0` controls in all five seeds and passed every retention check:
 
 | Advantage | Loss normalization | Mean gain | Paired 95% CI | Positive seeds |
 |---|---|---:|---:|---:|
-| Standardized (GRPO) | Response length $\lvert a_i \rvert$ | +17.2 pp | `[+9.1, +25.3]` | 5/5 |
-| Centered (Dr. GRPO) | Response length $\lvert a_i \rvert$ | +17.5 pp | `[+7.7, +27.3]` | 5/5 |
+| Standardized (GRPO) | Response length $\lvert a_{i,m} \rvert$ | +17.2 pp | `[+9.1, +25.3]` | 5/5 |
+| Centered (Dr. GRPO) | Response length $\lvert a_{i,m} \rvert$ | +17.5 pp | `[+7.7, +27.3]` | 5/5 |
 | Standardized (GRPO) | Fixed $L_{\max}$ | +21.9 pp | `[+12.3, +31.5]` | 5/5 |
 | Centered (Dr. GRPO) | Fixed $L_{\max}$ | +22.2 pp | `[+15.4, +29.0]` | 5/5 |
 
@@ -239,7 +245,7 @@ Five follow-up experiments would settle those open questions cleanly:
 2. Compare single-turn SFT, multi-turn trajectory SFT, step-wise on-policy distillation, sparse RLVR, and hybrid distillation plus RLVR under matched token and rollout budgets, tracking mixed-group rate, accuracy, and retention.
 3. Evaluate SFT and RL-trained checkpoints at much larger $k$ (`pass@k`) to test whether RL discovers novel trajectories or sharpens existing probability mass.
 4. Cross group size $G$ with dynamic resampling of zero-variance prompts (tracking gain per generated token), and run a higher-power GRPO vs. Dr. GRPO factorial at matched gradient scale to separate the two normalization main effects and report completion length per cell.
-5. Extend tool chains and perturb returned tool outputs, using hidden and metamorphic tests to verify the policy genuinely conditions on returned observations rather than memorized surface patterns.
+5. Extend tool chains and perturb returned tool outputs, using hidden test cases and perturbed inputs to verify the policy genuinely conditions on returned observations rather than memorized surface patterns.
 
 Whether a small model gains from RLVR depends jointly on four measurable conditions: whether multi-turn solutions lie inside the policy's support, how often the rollout budget produces mixed groups, whether earlier skills survive updates without forgetting, and whether held-out gains beat a matched `lr=0` control. Checking those four pieces separately turned a string of zero rewards, regressions, and noisy pilots into a repeatable training recipe.
 

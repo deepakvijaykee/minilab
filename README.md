@@ -1,21 +1,25 @@
 # Minilab
 
-Minilab is a single-GPU PyTorch laboratory for studying language model pretraining, post-training, and reinforcement learning from verifiable rewards (RLVR). Every experiment runs on one modular `GPT` implementation whose internals—attention, positional encoding, normalization, feed-forward or MoE blocks, residual connections, LoRA adapters, and optimizers—swap through string registries and CLI flags. Keeping everything inside one codebase lets you isolate a single architectural or algorithmic variable and inspect every rollout, metric, and checkpoint on a laptop or workstation GPU.
+Minilab is a single-GPU PyTorch lab for pretraining and post-training small GPT language models. Everything runs on one modular `GPT` model whose components—attention, position encoding, normalization, feed-forward or MoE layers, residual connections, LoRA adapters, and optimizers—can be swapped through CLI flags and registries. Keeping the whole stack in one codebase makes it easy to change a single architectural or post-training variable and inspect every rollout, metric, and checkpoint on a laptop or workstation GPU.
 
-The repository is organized as a three-part progression. You can start from zero with tiny from-scratch models to watch how pretraining, SFT, offline preference tuning, and online RL reshape a distribution step by step ([`recipes/local_training/`](recipes/local_training/README.md)). You can then bring real sub-1B Hugging Face checkpoints (SmolLM2 and dense Qwen3) into the exact same native format to separate small-capacity limits from post-training behavior ([`recipes/hf_to_native/`](recipes/hf_to_native/README.md)). Finally, [`research/README.md`](research/README.md) puts that stack to work in a controlled study on Qwen3-0.6B, mapping when verifier-guided RL genuinely improves a small tool-using model and when it stalls or misleads.
+The repository follows the standard post-training progression across three parts:
+
+1. **From-scratch local pipeline ([`recipes/local_training/`](recipes/local_training/README.md)):** train a tokenizer, pretrain a tiny GPT base model, run Supervised Fine-Tuning (SFT), compare Direct Alignment Algorithms (DPO, SimPO, ORPO, KTO, and variants) with online Reinforcement Learning with Verifiable Rewards (RLVR), and evaluate all stages side by side.
+2. **Imported Hugging Face baselines ([`recipes/hf_to_native/`](recipes/hf_to_native/README.md)):** convert curated SmolLM2 and dense Qwen3 checkpoints into Minilab's native format so real pretrained models run through the exact same SFT, preference fine-tuning, and RLVR trainers.
+3. **Controlled RLVR study ([`research/README.md`](research/README.md)):** a multi-seed study on Qwen3-0.6B solving a two-step calculator task, testing cold-start SFT, catastrophic forgetting, rollout budgets, and GRPO vs. Dr. GRPO normalization.
 
 ## Install
 
-Minilab targets Python 3.10+ and installs PyTorch, NumPy, `regex`, `tqdm`, and `pyyaml`:
+Minilab requires Python 3.10+ and installs PyTorch, NumPy, `regex`, `tqdm`, and `pyyaml`:
 
 ```bash
 python -m pip install -e ".[data,dev]"
 ```
 
-Optional extras stay scoped to specific workflows:
+Optional extras add dependencies for specific workflows:
 
 - `data`: Hugging Face `datasets` for TinyStories, Alpaca, HH-RLHF, UltraFeedback, and GSM8K.
-- `hf`: `transformers` (>= 4.51), `huggingface_hub`, and `safetensors` for inspecting, sampling from, and importing HF checkpoints.
+- `hf`: `transformers` (>= 4.51), `huggingface_hub`, and `safetensors` for inspecting, generating from, and importing HF checkpoints.
 - `flash` (or `triton`): `triton` for the in-repo CUDA flash attention backend.
 - `logging`: `aim` for experiment tracking.
 - `reasoning`: `reasoning-gym` for procedural reasoning tasks.
@@ -23,7 +27,7 @@ Optional extras stay scoped to specific workflows:
 
 ## Track 1: From-scratch local pipeline
 
-The six scripts in [`recipes/local_training/`](recipes/local_training/README.md) run a complete pipeline from a blank tokenizer through pretraining, SFT, preference optimization, RLVR, and side-by-side evaluation:
+The six scripts in [`recipes/local_training/`](recipes/local_training/README.md) run an end-to-end pass from tokenizer training through evaluation:
 
 ```bash
 bash recipes/local_training/00_train_tokenizer/run.sh
@@ -34,17 +38,17 @@ bash recipes/local_training/04_grpo_tiny_math/run.sh
 bash recipes/local_training/05_eval_all/run.sh
 ```
 
-Default budgets finish in minutes on an 8 GB GPU and accept environment overrides (`PRESET`, `MAX_STEPS`, `MAX_EXAMPLES`, `BATCH_SIZE`, `SEQ_LEN`) when you want a longer run.
+Default budgets finish in minutes on an 8 GB GPU. Override `PRESET`, `MAX_STEPS`, `MAX_EXAMPLES`, `BATCH_SIZE`, or `SEQ_LEN` for longer runs.
 
 | Preset | Dim | Layers | Heads | Context | Params (4k vocab) | Typical use |
 |---|---:|---:|---:|---:|---:|---|
-| `gpt-10m` | 256 | 6 | 8 | 512 | 7.3M | fast iteration through all six stages |
-| `gpt-25m` | 384 | 8 | 8 | 512 | 20.5M | coherent TinyStories runs and alignment studies |
-| `gpt-60m` | 512 | 12 | 8 | 1024 | 52.4M | larger single-GPU experiments with extra headroom |
+| `gpt-10m` | 256 | 6 | 8 | 512 | 7.3M | quick local runs across all six stages |
+| `gpt-25m` | 384 | 8 | 8 | 512 | 20.5M | coherent TinyStories models and alignment tests |
+| `gpt-60m` | 512 | 12 | 8 | 1024 | 52.4M | larger single-GPU runs with extra VRAM |
 
-At laptop width, vocabulary size is a primary lever on parameter count. Even though input token embeddings and `lm_head` share weights, expanding from the default 4,096-token BPE vocabulary to 16,384 tokens lifts `gpt-10m` (`dim=256`) from 7.34M to 10.49M parameters (and adds roughly 3.1M to 6.3M parameters across the three presets).
+At small widths, vocabulary size has a large effect on parameter count. Even though input embeddings and `lm_head` share weights, increasing the vocabulary from 4,096 to 16,384 tokens lifts `gpt-10m` (`dim=256`) from 7.34M to 10.49M parameters (adding roughly 3.1M to 6.3M parameters across the three presets).
 
-Running the full chain at small scale surfaces three behaviors that reappear at much larger sizes. First, pretraining sets the support everything downstream can work with: `gpt-10m` over 1,000 steps fits local phrasing, while narrative coherence on TinyStories appears around `gpt-25m` trained for ~3,000 steps. Second, during SFT and preference tuning, response format adapts well before factual content—a few thousand examples easily reweight Q&A scaffolding tokens, whereas world knowledge requires pretraining capacity. Third, group-relative RL needs reward contrast to move: if the SFT policy never emits a parseable answer, every rollout scores zero, every centered advantage vanishes, and the fix belongs upstream in SFT before tuning RL knobs.
+Running the full pipeline at small scale makes three post-training behaviors easy to see. First, pretraining sets the base model's capability: `gpt-10m` over 1,000 steps learns short-range phrasing, while coherent TinyStories narratives appear around `gpt-25m` at ~3,000 steps. Second, during SFT and preference fine-tuning, chat and prompt-response formatting adapt much faster than factual accuracy—a small model learns how to format answers long before it has the capacity to store world facts. Third, group-based RLVR algorithms such as GRPO compute advantages by comparing $G$ completions for each prompt; if the SFT policy never produces a parseable answer, every rollout gets reward 0, group variance is 0, and gradients vanish until SFT is trained further.
 
 Stages 01 through 04 print an upfront estimate with `scripts/estimate_vram.py`, and every trainer writes `run_metrics.json` to both its final checkpoint directory and save root with wall time, throughput, and PyTorch peak CUDA memory (`max_memory_allocated_gb`, `max_memory_reserved_gb`):
 
@@ -54,9 +58,9 @@ python scripts/estimate_vram.py --model gpt-25m --method grpo --seq-len 512 --ba
 
 ## Track 2: Imported Hugging Face baselines and LoRA
 
-Tiny models expose pipeline mechanics cleanly, yet many alignment questions require a base model that already carries strong language and reasoning priors. [`recipes/hf_to_native/`](recipes/hf_to_native/README.md) converts curated SmolLM2 and dense Qwen3 checkpoints into Minilab's native `GPT` format—including Qwen3's explicit attention head dimension and per-head Q/K normalization—and verifies fp32 logit parity against the source model before any training begins.
+To study post-training without tiny-model capacity limits, [`recipes/hf_to_native/`](recipes/hf_to_native/README.md) converts curated SmolLM2 and dense Qwen3 checkpoints into Minilab's native `GPT` format—including Qwen3's explicit attention head dimension and per-head Q/K normalization—and checks that fp32 logits match the Hugging Face model before training starts.
 
-Import Qwen3-0.6B and attach native Q/V LoRA adapters:
+Import Qwen3-0.6B and train native query/value LoRA adapters:
 
 ```bash
 python scripts/import_hf.py \
@@ -73,7 +77,7 @@ python scripts/sft.py \
   --lora-alpha 16
 ```
 
-Imported instruction tokenizers preserve their upstream chat template so supervised losses mask prompt tokens and cover assistant responses through the turn terminator, while plain `encode()` calls remain raw text. To teach strict raw-code, tool-call, and final-answer envelopes before online RL, pass `--dataset structured_output` (selecting from curricula `basic`, `hard`, `chain_weighted`, `two_tool`, `replay_balanced`, or `canonical_replay` via `--structured-curriculum`):
+Imported instruction tokenizers apply their saved chat template during SFT, preference fine-tuning, and generation so supervised loss is computed only on assistant response tokens (including the end-of-turn token), while plain `encode()` calls remain raw text. For cold-start SFT on raw Python repair, `<tool_call>` JSON, and `<answer>` tags before RLVR, use `--dataset structured_output` (selecting `basic`, `hard`, `chain_weighted`, `two_tool`, `replay_balanced`, or `canonical_replay` via `--structured-curriculum`):
 
 ```bash
 python scripts/sft.py \
@@ -87,7 +91,7 @@ python scripts/sft.py \
   --max-steps 100
 ```
 
-You can then run deterministic single- or two-turn calculator RL directly through `scripts/grpo.py`:
+You can also run the deterministic single- or two-turn calculator RLVR tasks directly through `scripts/grpo.py`:
 
 ```bash
 python scripts/grpo.py \
@@ -103,18 +107,18 @@ python scripts/grpo.py \
 
 ## Direct CLI usage and online RL
 
-Every recipe wraps standalone scripts under `scripts/`. Training scripts support exact continuation via `--resume-from` and validate tokenizer hashes alongside resume-critical config fields before restoring optimizer and dataloader state.
+Every recipe wraps standalone scripts under `scripts/`. Training scripts support exact continuation with `--resume-from` and verify tokenizer hashes and critical config fields before loading optimizer and dataloader state.
 
 ```bash
 # Tokenizer and pretraining
 python scripts/train_tokenizer.py --dataset tinystories --save tokenizer.json
 python scripts/pretrain_lm.py --tokenizer tokenizer.json --preset gpt-10m
 
-# SFT and offline preference optimization (dpo, ipo, cpo, simpo, orpo, repo, kto)
+# SFT and Direct Alignment Algorithms (dpo, ipo, cpo, simpo, orpo, repo, kto)
 python scripts/sft.py --tokenizer tokenizer.json --checkpoint checkpoints/lm/step_5000
 python scripts/preference.py --algorithm dpo --tokenizer tokenizer.json --checkpoint checkpoints/sft/step_3000
 
-# Online RL (GSM8K) and sampling
+# Online RLVR (GSM8K) and sampling
 python scripts/grpo.py --tokenizer tokenizer.json --checkpoint checkpoints/sft/step_3000
 python scripts/generate.py --tokenizer tokenizer.json --checkpoint checkpoints/grpo/step_500 --prompt "Solve 12 + 30."
 
@@ -123,9 +127,9 @@ python scripts/hf_inspect.py --model smollm2-135m
 python scripts/import_hf.py --model smollm2-135m --save-dir checkpoints/imported/smollm2-135m --verify
 ```
 
-`scripts/grpo.py` runs a shared rollout-verify-update loop across `ppo`, `grpo`, `drgrpo`, `grpo_lite`, `dapo`, `gspo`, `rloo`, multi-turn `agentic_turn` and `agentic_trajectory` (with `--agentic-advantage-estimator` and `--agentic-loss-normalizer` for controlled objective ablations), and research variants (`tpo`, `vpo`, `dg`, `aspo`, and related lanes). Collecting them behind one script lets you point two algorithms at the exact same checkpoint and verifier—for instance, comparing GRPO against Dr.GRPO, which replaces per-group standard-deviation scaling and response-length normalization with centered rewards over a fixed generation-budget denominator.
+`scripts/grpo.py` runs online RL across standard policy-gradient methods—`ppo`, `grpo`, `drgrpo`, `grpo_lite`, `dapo`, `gspo`, and `rloo`—plus multi-turn trainers (`agentic_turn`, `agentic_trajectory`, with `--agentic-advantage-estimator` and `--agentic-loss-normalizer` for GRPO vs. Dr. GRPO ablations) and experimental sequence-level variants (`tpo`, `vpo`, `dg`, `aspo`). Putting them behind one CLI lets you compare algorithms on the same starting policy $\pi_{\mathrm{ref}}$ and verifier—for example, comparing GRPO (group-standardized advantages, per-completion length normalization $1/|y_i|$) against Dr. GRPO (mean-centered advantages, fixed length normalization $1/L_{\max}$).
 
-Alongside GSM8K and `reasoning_gym`, `scripts/grpo.py` ships with deterministic zero-download verifier tasks (`format_answer`, `mini_arithmetic`, `tool_call_json`, `tiny_code_repair`, and `verifier_hacking_code_repair`) plus the one- and two-tool calculator environments (`agentic_calculator`, `calculator_trajectory`):
+Alongside GSM8K and `reasoning_gym`, `scripts/grpo.py` includes deterministic verifier tasks (`format_answer`, `mini_arithmetic`, `tool_call_json`, `tiny_code_repair`, and `verifier_hacking_code_repair`) and the calculator tool-use tasks (`agentic_calculator`, `calculator_trajectory`) that require no external dataset download:
 
 ```bash
 python scripts/grpo.py \
@@ -137,38 +141,38 @@ python scripts/grpo.py \
   --rl-trace-samples 8
 ```
 
-Per-step RL telemetry goes to `online_rl_metrics.jsonl`. Passing `--rl-trace-samples` writes sampled rollouts to `trajectories.jsonl` so failure modes can be diagnosed directly from generated text.
+Per-step RL metrics are written to `online_rl_metrics.jsonl`. Setting `--rl-trace-samples` also writes sampled rollouts to `trajectories.jsonl` so you can read model completions directly when diagnosing a run.
 
-## Modular GPT components and ablations
+## Swappable GPT components
 
-All architectural and optimization axes share one `GPT` model and strict `GPTConfig` validation:
+All architectural and optimization options run on the same `GPT` model and `GPTConfig`:
 
-- **Attention:** `mha`, `mqa`, `gqa`, QK-Norm, gated GQA, partial RoPE, KV-tied GQA, `sliding_window`, `block_sparse`, `learned_block_gqa` (with optional cross-layer sparse index sharing via `--sparse-index-share-interval`), `lighthouse_mha`, `iha`, compressed/latent attention (`csa`, `hca`, `mla`), and linear/recurrent attention (`cosformer`, `lightning`, `gated_deltanet`, `gated_deltanet2`), running on `sdpa`, `flash_ref`, or the Triton `flash` backend.
+- **Attention:** standard multi-head, multi-query, and grouped-query attention (`mha`, `mqa`, `gqa`, plus QK-Norm, gated, partial-RoPE, and KV-tied variants), sliding-window and sparse attention (`sliding_window`, `block_sparse`, `learned_block_gqa` with optional cross-layer index sharing via `--sparse-index-share-interval`, `lighthouse_mha`, `iha`), compressed/latent attention (`csa`, `hca`, `mla`), and linear/recurrent attention (`cosformer`, `lightning`, `gated_deltanet`, `gated_deltanet2`), running on `sdpa`, `flash_ref`, or the Triton `flash` backend.
 - **Position encodings:** `rope`, `yarn_rope`, `proportional_rope`, `alibi`, `t5_relative`, `kerple_log`, `kerple_power`, `learned`, `sinusoidal`, and `none` (NoPE).
-- **Norms, FFNs, and MoE:** `rmsnorm`, `zero_centered_rmsnorm`, and `layernorm` (pre- or `--post-norm`); dense FFNs (`swiglu`, `gelu`, `gelu_tanh`, `geglu`, `reglu`, and Kimi K3's bounded `situ_glu`); and MoE routers (`moe`, `switch_moe`, `mixtral_moe`, `expert_choice_moe`, `deepseek_moe`, `qwen3_next_moe`, `aux_free_moe`, `quantile_moe`, `base_moe`, `gemma4_moe`).
-- **Residual connections:** standard `residual`, Hyper-Connections (`hc`), Manifold Hyper-Connections (`mhc`), and Kimi K3 Attention Residuals (`attnres`).
-- **Optimizers, schedules, and auxiliary objectives:** `adamw`, `lion`, `muon` (with optional `--muon-per-head`), `soft_muon`, and online `kl_shampoo`; `cosine`, `linear`, `constant`, and `wsd` schedules; plus gradient checkpointing, QK-Clip, sequential/parallel MTP, LayerSkip, future summary, Jacobi forcing, and token superposition.
-- **Decoding modes (`scripts/generate.py`):** autoregressive (`ar`), `mtp_speculative`, `mtp_speculative_cached`, `mtp_tree`, `self_speculative`, `self_speculative_shared`, and `jacobi`.
+- **Normalization, FFNs, and MoE:** `rmsnorm`, `zero_centered_rmsnorm`, and `layernorm` (pre- or `--post-norm`); dense FFNs (`swiglu`, `gelu`, `gelu_tanh`, `geglu`, `reglu`, `situ_glu`); and MoE layers (`moe`, `switch_moe`, `mixtral_moe`, `expert_choice_moe`, `deepseek_moe`, `qwen3_next_moe`, `aux_free_moe`, `quantile_moe`, `base_moe`, `gemma4_moe`).
+- **Residual connections:** standard `residual`, Hyper-Connections (`hc`), Manifold Hyper-Connections (`mhc`), and Attention Residuals (`attnres`).
+- **Optimizers, schedules, and auxiliary objectives:** `adamw`, `lion`, `muon` (with optional `--muon-per-head`), `soft_muon`, and `kl_shampoo`; `cosine`, `linear`, `constant`, and `wsd` learning-rate schedules; plus gradient checkpointing, QK-Clip, multi-token prediction (MTP), LayerSkip, future summary, Jacobi forcing, and token superposition.
+- **Decoding (`scripts/generate.py`):** autoregressive (`ar`), MTP speculative (`mtp_speculative`, `mtp_speculative_cached`, `mtp_tree`), self-speculative (`self_speculative`, `self_speculative_shared`), and `jacobi`.
 
-Matched single-axis comparison scripts live under `scripts/compare_attention.py`, `scripts/compare_position.py`, `scripts/compare_connection.py`, and `scripts/compare_mtp.py`.
+Single-axis comparison scripts live under `scripts/compare_attention.py`, `scripts/compare_position.py`, `scripts/compare_connection.py`, and `scripts/compare_mtp.py`.
 
 ## Track 3: Controlled study on Qwen3-0.6B
 
 [`research/README.md`](research/README.md) documents a controlled RLVR study on Qwen3-0.6B solving a two-step calculator task using Minilab's native import, LoRA, cold-start SFT, and multi-turn RL stack.
 
-The study separates four issues that are easy to blur together when an RLVR run stalls. First, out of the box the imported 0.6B model produced coherent tool-like text yet scored `0.0%` exact-match accuracy on single-tool prompts, leaving every group with zero variance and zero gradient; brief format SFT created reward variance, after which online training reward beat a matched `lr=0` control on a harder suite while held-out accuracy dropped (`-4.2 pp` across three seeds). Second, single-turn SFT failed even on seen training prompts because it omitted the returned output of the first tool; switching to multi-turn trajectories raised two-tool accuracy by `+70.8 pp` across three seeds, and weighting replay toward earlier skills kept forgetting inside a `-5 pp` tolerance on a held-out 576-evaluation retention check. Third, once both held, a 20-step RLVR block from SFT step 50 beat matched `lr=0` controls in all five seeds by `+20.3 pp` on average (95% CI `[+3.1, +37.6]`) with zero forgetting, while SFT step 25 also learned (`+6.3 pp`, with one retention regression), showing that the apparent starting threshold moves with the rollout budget. Finally, crossing GRPO and Dr. GRPO advantage and length normalization replicated positive learning in all four combinations (`+17.2` to `+22.2 pp`), while Dr. GRPO shortened mean held-out completions by `5.3` tokens (95% CI `[-10.2, -0.4]`) at identical `pass@4` without separating accuracy.
+The study separates four issues that are easy to confuse when an RLVR run stalls. First, out of the box the imported 0.6B model produced coherent tool-like text yet scored `0.0%` exact-match accuracy on single-tool prompts, leaving every group with zero variance and zero gradient; brief format SFT created reward variance, after which online training reward beat a matched `lr=0` control on a harder suite while held-out accuracy dropped (`-4.2 pp` across three seeds). Second, single-turn SFT failed even on seen training prompts because it omitted the returned output of the first tool; switching to multi-turn trajectories raised two-tool accuracy by `+70.8 pp` across three seeds, and weighting replay toward earlier skills kept forgetting inside a `-5 pp` tolerance on a held-out 576-evaluation retention check. Third, once both held, a 20-step RLVR block from SFT step 50 beat matched `lr=0` controls in all five seeds by `+20.3 pp` on average (95% CI `[+3.1, +37.6]`) with zero forgetting, while SFT step 25 also learned (`+6.3 pp`, with one retention regression), showing that the apparent starting threshold moves with the rollout budget. Finally, crossing GRPO and Dr. GRPO advantage and length normalization replicated positive learning in all four combinations (`+17.2` to `+22.2 pp`), while Dr. GRPO shortened mean held-out completions by `5.3` tokens (95% CI `[-10.2, -0.4]`) at identical `pass@4` without separating accuracy.
 
 ## Repository layout
 
 - `minilab/models/`: `GPT`, `GPTConfig`, and shared transformer helpers (`gpt.py`, `transformer_utils.py`).
-- `minilab/nn/`: attention variants (standard, sparse, compressed, latent, linear, Triton), position encodings, norms, FFNs, MoE routers, residual connections, optimizers, and LoRA.
+- `minilab/nn/`: attention modules (standard, sparse, compressed, latent, linear, Triton), position encodings, norms, FFNs, MoE routers, residual connections, optimizers, and LoRA.
 - `minilab/tokenizers/`: byte, character, BPE, unigram, WordPiece, and Hugging Face tokenizer wrappers.
-- `minilab/trainer.py`, `minilab/alignment.py`, `minilab/preference_alignment.py`, `minilab/online_rl.py`, `minilab/agentic_lanes.py`: pretraining, SFT, preference, and online RL trainers.
-- `minilab/data.py`, `minilab/tasks/`, `minilab/verifiers.py`: corpus loaders (TinyStories, Alpaca, HH-RLHF, UltraFeedback, GSM8K), `agentic_calculator`, `structured_output`, `verifier_toys`, `reasoning_gym`, and rule-based/learned verifiers.
-- `minilab/generation.py`, `minilab/evaluation.py`, `minilab/evalbench.py`, `minilab/diagnostics.py`, `minilab/rl_diagnostics.py`: decoding, evaluation, VRAM/FLOPs estimation, and RL telemetry.
-- `minilab/presets.py`, `minilab/hf_presets.py`, `minilab/hf_cache.py`, `minilab/base.py`, `minilab/config.py`, `minilab/checks.py`, `minilab/losses.py`, `minilab/registry.py`: shared infrastructure and presets.
-- `scripts/`: training, evaluation, generation, HF inspection/import, VRAM planning, generation benchmarking (`benchmark_generation.py`), and component comparisons (`compare_*.py`).
-- `recipes/`: end-to-end workflows under [`recipes/local_training/`](recipes/local_training/README.md) and [`recipes/hf_to_native/`](recipes/hf_to_native/README.md).
+- `minilab/trainer.py`, `minilab/alignment.py`, `minilab/preference_alignment.py`, `minilab/online_rl.py`, `minilab/agentic_lanes.py`: pretraining, SFT, preference fine-tuning, and online RL trainers.
+- `minilab/data.py`, `minilab/tasks/`, `minilab/verifiers.py`: dataset loaders (TinyStories, Alpaca, HH-RLHF, UltraFeedback, GSM8K), `agentic_calculator`, `structured_output`, `verifier_toys`, `reasoning_gym`, and verifiers.
+- `minilab/generation.py`, `minilab/evaluation.py`, `minilab/evalbench.py`, `minilab/diagnostics.py`, `minilab/rl_diagnostics.py`: decoding, evaluation, VRAM/FLOPs estimation, and RL logging.
+- `minilab/presets.py`, `minilab/hf_presets.py`, `minilab/hf_cache.py`, `minilab/base.py`, `minilab/config.py`, `minilab/checks.py`, `minilab/losses.py`, `minilab/registry.py`: shared utilities and presets.
+- `scripts/`: training, evaluation, generation, HF inspection/import, VRAM estimation, generation benchmarking (`benchmark_generation.py`), and component comparisons (`compare_*.py`).
+- `recipes/`: runnable workflows under [`recipes/local_training/`](recipes/local_training/README.md) and [`recipes/hf_to_native/`](recipes/hf_to_native/README.md).
 - `research/`: full experimental report and figures in [`research/README.md`](research/README.md).
 
 ## Verification
