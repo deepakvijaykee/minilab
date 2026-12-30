@@ -1,16 +1,16 @@
 # Expected signals
 
-For each available checkpoint, `scripts/evaluate.py` prints:
+For each checkpoint present on disk, `scripts/evaluate.py` prints:
 
 - `Loaded <path> (<model_name>) on <device> (<N> params)`
 - `<dataset> validation perplexity: <ppl>` (plus `text8 validation bits/char` on `text8`, which requires a character or byte tokenizer)
-- `Distinct-1`, `Distinct-2`, `Distinct-3`, and `Self-BLEU-4` over `NUM_SAMPLES` generations
-- Five truncated continuations under `--- Samples ---`
+- `Distinct-1`, `Distinct-2`, `Distinct-3`, and `Self-BLEU-4` across `NUM_SAMPLES` completions
+- Five truncated samples under `--- Samples ---`
 
-Compare the four stages side by side across `base -> sft -> preference -> grpo`:
+Read the four blocks as one trajectory across `base -> sft -> preference -> grpo`:
 
-- **TinyStories perplexity usually rises after SFT and preference tuning.** That is expected domain shift: Alpaca, HH-RLHF, and GSM8K move the model away from TinyStories prose.
-- **`Distinct-N` drops and `Self-BLEU-4` rises through SFT and preference tuning** as the output distribution narrows onto specific response templates. Preference tuning usually narrows diversity most sharply because it explicitly penalizes rejected continuations. After a short default GRPO run (100 steps), diversity usually stays close to SFT; a well-behaved longer RLVR run can partially restore diversity since the verifier rewards any valid derivation rather than one canonical phrasing.
-- **Mode collapse shows up as `Distinct-N` near 0, `Self-BLEU-4` near 1, and identical repeated samples.** Under DPO, that usually means `beta` is too small (weak KL pull to the SFT reference), `LR` is too high, or the preference run overfit a small slice.
+- **TinyStories perplexity rises after SFT and again after preference tuning.** This is expected domain shift: the validation split remains TinyStories while Alpaca, HH-RLHF, and GSM8K pull probability mass toward instruction and math phrasing.
+- **`Distinct-N` falls and `Self-BLEU-4` rises through SFT and preference tuning.** Each supervised or preference stage concentrates mass onto narrower response patterns, with preference optimization typically narrowing diversity most sharply because it actively pushes down rejected continuations. Under the short 100-step default GRPO run, diversity stays close to SFT; under a longer healthy RLVR run, diversity can partially recover because the verifier rewards any valid derivation leading to the right answer.
+- **Mode collapse shows up immediately as `Distinct-N` near 0, `Self-BLEU-4` near 1, and identical boilerplate samples.** Under DPO, the usual culprits are `beta` set too small (weak KL pull toward SFT), `LR` set too high, or overtraining on a small preference slice.
 
-Lines such as `Skipping grpo: missing checkpoints/local_training/grpo/step_100` simply mark stages that have not been run yet or were saved under custom paths.
+Lines like `Skipping grpo: missing checkpoints/local_training/grpo/step_100` record stages that have not run yet or were written to custom paths.

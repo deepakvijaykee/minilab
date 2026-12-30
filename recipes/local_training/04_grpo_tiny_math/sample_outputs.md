@@ -37,4 +37,4 @@ Training: 100%|██████████| 100/100 [...]
 gsm8k subset (50) accuracy: 3.0/50 = 6.0%
 ```
 
-`dapo` omits the `Frozen reference:` line. Setting `EVAL_EXAMPLES=0` changes the final line to `gsm8k accuracy: <correct>/<total> = <pct>%` and evaluates the entire GSM8K test split.
+`dapo` omits the `Frozen reference:` line. Setting `EVAL_EXAMPLES=0` changes the summary line to `gsm8k accuracy: <correct>/<total> = <pct>%` and evaluates the full GSM8K test split.

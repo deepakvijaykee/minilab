@@ -1,6 +1,6 @@
 # 01 Generate with HF model
 
-Generates text directly through Transformers' `model.generate()` API via `scripts/hf_generate.py`, giving a baseline in the model's native runtime before importing weights into Minilab.
+Stage 01 samples directly through Transformers' `model.generate()` API via `scripts/hf_generate.py`. Running this between inspection and import establishes a clean baseline in the model's native runtime so any upstream tokenizer, prompt, or dtype issue is separated from native weight conversion.
 
 ```bash
 bash recipes/hf_to_native/01_generate/run.sh
@@ -12,4 +12,4 @@ Defaults are `MODEL=smollm2-135m-instruct`, `PROMPT="Explain gravity in one para
 MODEL=qwen3-0.6b DEVICE=cuda PROMPT="Solve 12 + 37." bash recipes/hf_to_native/01_generate/run.sh
 ```
 
-Leaving `DTYPE` empty uses each preset's default (`float16` for SmolLM2, `bfloat16` for Gemma 3 and Qwen3) on CUDA and falls back to `float32` on CPU. Set `DTYPE` explicitly (for example `DTYPE=bfloat16`) to override it. On CUDA runs, the script also prints peak allocated and reserved memory at the end.
+Leaving `DTYPE` empty uses each preset's configured default (`float16` for SmolLM2, `bfloat16` for Gemma 3 and Qwen3) on CUDA and falls back to `float32` on CPU. Set `DTYPE` explicitly (such as `DTYPE=bfloat16`) when you want to match a specific downstream training dtype. On CUDA runs, the script also prints peak allocated and reserved memory at the end.

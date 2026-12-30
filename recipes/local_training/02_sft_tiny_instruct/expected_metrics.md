@@ -1,9 +1,9 @@
 # Expected signals
 
-Checkpoints save to `checkpoints/local_training/sft/step_<MAX_STEPS>/`, with `run_metrics.json` written both there and at `checkpoints/local_training/sft/run_metrics.json`.
+Checkpoints save to `checkpoints/local_training/sft/step_<MAX_STEPS>/`, with `run_metrics.json` written both inside the step folder and at `checkpoints/local_training/sft/run_metrics.json`. Periodic validation is disabled in `scripts/sft.py`.
 
-SFT loss drops quickly over the first 100–200 steps as the model adapts to Alpaca's response format, then flattens out. Periodic validation is off in `scripts/sft.py`.
+SFT loss typically falls rapidly over the first 100–200 steps as the output distribution reweights toward Alpaca's response template, then flattens into slower refinement of rare tokens.
 
-At the end of the run, the script samples answers to three prompts (`Give three tips for staying healthy.`, `What is the capital of France?`, and `Explain gravity.`). On a 7.3M TinyStories base, expect answer-shaped replies that are still factually wrong: the model picks up Q&A formatting easily, while factual accuracy requires pretraining capacity and data this tiny base never saw.
+At the end of training, `scripts/sft.py` samples responses to three fixed factual prompts (`Give three tips for staying healthy.`, `What is the capital of France?`, and `Explain gravity.`). On a 7.3M TinyStories base, expect answer-shaped replies that are still factually inaccurate: format converges far ahead of factual recall at this capacity.
 
-If generations still read like TinyStories narration ("Once upon a time there was a little dog...") instead of attempted answers, check that `BASE_CHECKPOINT` resolved to the pretrained checkpoint from stage 01 and that `MAX_STEPS` or `LR` were not reduced too far.
+The failure mode to watch for is base-corpus bleed-through. If replies still read like TinyStories narration ("Once upon a time there was a little dog...") instead of attempted answers, confirm that `BASE_CHECKPOINT` resolved to the pretrained checkpoint from stage 01 and that `MAX_STEPS` or `LR` were not scaled down too aggressively.

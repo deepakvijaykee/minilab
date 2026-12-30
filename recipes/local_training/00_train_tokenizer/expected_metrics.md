@@ -1,7 +1,7 @@
 # Expected signals
 
-Stage 00 writes one file (`checkpoints/local_training/tokenizer.json`, or your `TOKENIZER` path) and prints three sanity checks:
+Stage 00 writes `checkpoints/local_training/tokenizer.json` (or your `TOKENIZER` path) and prints three diagnostic lines that confirm the corpus, vocabulary saturation, and encode/decode integrity:
 
-- `Corpus: <N> chars from <N> TinyStories rows` confirms the dataset loaded. An empty corpus usually points to a failed Hugging Face download or a stale lock file under `.cache/huggingface/`.
-- `Saved <path> (vocab=<N>)` reports the final vocabulary size. With 4,096 tokens on 5,000 TinyStories rows, BPE normally hits the target cleanly. On much larger targets over the same small slice, BPE stops early once no mergeable pairs remain; increase `NUM_TEXTS` if you want the full vocabulary.
-- `"Once upon a time there was a little girl named Lily." -> <N> tokens, roundtrip OK` checks encode/decode consistency and raises a `RuntimeError` on mismatch. `wordpiece` is the one exception: because it splits on whitespace and cannot invert spacing exactly, it prints `decodes as "..."` instead of `roundtrip OK`.
+- `Corpus: <N> chars from <N> TinyStories rows` verifies that the dataset slice loaded cleanly. An empty corpus almost always means a failed Hugging Face download or a stale lock file under `.cache/huggingface/`.
+- `Saved <path> (vocab=<N>)` reports the realized vocabulary size. With `VOCAB_SIZE=4096` on 5,000 TinyStories rows, BPE normally reaches 4,096 cleanly. On larger targets over the same small slice, BPE stops once no pair occurs more than once; raise `NUM_TEXTS` if you want the full target vocabulary.
+- `"Once upon a time there was a little girl named Lily." -> <N> tokens, roundtrip OK` checks that decoding recovers the exact input string and raises a `RuntimeError` if it fails. The one expected exception is `TOKENIZER_TYPE=wordpiece`, which splits on whitespace and cannot invert arbitrary spacing; it prints `decodes as "..."` instead of `roundtrip OK`.

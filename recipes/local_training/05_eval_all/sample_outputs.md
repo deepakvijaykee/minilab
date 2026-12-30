@@ -19,4 +19,4 @@ Self-BLEU-4: 0.214
 Skipping grpo: missing checkpoints/local_training/grpo/step_100
 ```
 
-Exact numbers depend on training budgets, dataset slice, and seed; read the blocks across stages to check for perplexity shifts, diversity drops, or repetitive collapsed samples.
+Exact figures shift with training budgets, dataset slice, and seed; compare blocks across stages to check perplexity drift, diversity narrowing, and sample coherence.

@@ -15,4 +15,4 @@ Training: 100%|██████████| 50/50 [..., loss=..., lr=...]
   A: ...
 ```
 
-With `ALGORITHM=dpo`, `ipo`, or `kto`, a `Frozen reference: /path/to/minilab/...` line prints right after `Trainable:`, and output saves to `checkpoints/imported/<model>-<algorithm>/step_<MAX_STEPS>`.
+With `ALGORITHM=dpo`, `ipo`, or `kto`, a `Frozen reference: /path/to/minilab/...` line appears right after `Trainable:`, and output saves to `checkpoints/imported/<model>-<algorithm>/step_<MAX_STEPS>`.

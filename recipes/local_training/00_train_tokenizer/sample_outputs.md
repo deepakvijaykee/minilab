@@ -9,4 +9,4 @@ Saved checkpoints/local_training/tokenizer.json (vocab=4096)
   "Once upon a time there was a little girl named Lily." -> 14 tokens, roundtrip OK
 ```
 
-Character counts, merge lines, and token count vary with the dataset slice and tokenizer family. `character` and `byte` skip the merge lines, and `wordpiece` prints `decodes as "..."` on the final line.
+Character counts, merge lines, and token count vary with the dataset slice and tokenizer family. `character` and `byte` skip merge progress lines, and `wordpiece` prints `decodes as "..."` on the final line.

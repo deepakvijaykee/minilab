@@ -27,4 +27,4 @@ Training: 100%|██████████| 500/500 [..., loss=..., lr=...]
   A: ...
 ```
 
-Exact response text varies across seeds; the main sign that SFT worked is that completions answer the prompt format instead of continuing like TinyStories narration.
+Exact answer text varies across seeds; the diagnostic check is that completions adopt an answer structure instead of continuing like TinyStories narration.
